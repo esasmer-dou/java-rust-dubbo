@@ -11,34 +11,24 @@ import com.reactor.rust.dubbo.internal.registry.ZookeeperRegistryClient;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
-import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 
-public final class NativeDubboReference<T> implements AutoCloseable {
+final class NativeDubboReference<T> implements NativeDubboReferenceHandle<T> {
 
     private final DubboConsumerConfig config;
     private final DubboReferenceSpec<T> spec;
     private final Class<T> serviceInterface;
     private final int nativeClientId;
     private final ProviderWatcher watcher;
-    private final String staticProviders;
     private volatile T proxy;
+    private static final Object[] EMPTY_ARGS = new Object[0];
 
-    public NativeDubboReference(DubboConsumerConfig config, DubboReferenceSpec<T> spec) {
-        this.config = Objects.requireNonNull(config, "config");
-        this.spec = Objects.requireNonNull(spec, "spec");
-        this.serviceInterface = spec.serviceInterface();
-        this.nativeClientId = createNativeClient(config, spec);
-        this.watcher = null;
-        this.staticProviders = config.providers();
-    }
-
-    public NativeDubboReference(
+    NativeDubboReference(
             DubboConsumerConfig config,
             DubboReferenceSpec<T> spec,
-            Object zookeeper,
+            ZookeeperRegistryClient zookeeper,
             Executor refreshExecutor) {
         this.config = Objects.requireNonNull(config, "config");
         this.spec = Objects.requireNonNull(spec, "spec");
@@ -47,18 +37,13 @@ public final class NativeDubboReference<T> implements AutoCloseable {
         this.watcher = new NativeDubboProviderWatcher<>(
                 config,
                 spec,
-                (ZookeeperRegistryClient) zookeeper,
+                zookeeper,
                 refreshExecutor,
                 nativeClientId);
-        this.staticProviders = "";
     }
 
     public void start() {
-        if (watcher == null) {
-            NativeDubboBridge.updateProviders(nativeClientId, staticProviders);
-        } else {
-            watcher.start();
-        }
+        watcher.start();
     }
 
     public T proxy() {
@@ -92,11 +77,7 @@ public final class NativeDubboReference<T> implements AutoCloseable {
 
     @Override
     public void close() {
-        if (watcher != null) {
-            watcher.close();
-        } else {
-            NativeDubboBridge.updateProviders(nativeClientId, "");
-        }
+        watcher.close();
         NativeDubboBridge.closeClient(nativeClientId);
     }
 
@@ -128,7 +109,7 @@ public final class NativeDubboReference<T> implements AutoCloseable {
                             spec,
                             method,
                             method.getReturnType()));
-            Object[] actualArgs = args == null ? new Object[0] : Arrays.copyOf(args, args.length);
+            Object[] actualArgs = args == null || args.length == 0 ? EMPTY_ARGS : args;
             return invoker.invoke(actualArgs);
         }
     }
