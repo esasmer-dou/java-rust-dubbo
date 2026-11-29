@@ -301,8 +301,8 @@ public final class NativeDubboClientProcessor extends AbstractProcessor {
 
         for (ExecutableElement method : methods) {
             appendAsyncMethod(out, method, config.retryReads(), false);
-            if (method.getReturnType().getKind() == TypeKind.ARRAY
-                    && ((ArrayType) method.getReturnType()).getComponentType().getKind() == TypeKind.BYTE) {
+            if (supportsNativeJson(method) || nativeJsonSchema(method.getReturnType(), new HashSet<>()) != null
+                    || isByteArray(method.getReturnType()) && nativeRequestSchema(method) != null) {
                 appendAsyncMethod(out, method, config.retryReads(), true);
             }
         }
@@ -318,6 +318,97 @@ public final class NativeDubboClientProcessor extends AbstractProcessor {
                     .append("    }\n\n");
         }
         return out.append("}\n").toString();
+    }
+
+    private static boolean supportsNativeJson(ExecutableElement method) {
+        if (!isByteArray(method.getReturnType())) {
+            return false;
+        }
+        List<? extends VariableElement> parameters = method.getParameters();
+        return switch (parameters.size()) {
+            case 0 -> true;
+            case 1 -> isByteArray(parameters.get(0).asType()) || switch (parameters.get(0).asType().getKind()) {
+                case INT, LONG, BOOLEAN -> true;
+                default -> false;
+            };
+            case 2 -> parameters.get(0).asType().getKind() == TypeKind.LONG
+                    && isByteArray(parameters.get(1).asType());
+            default -> false;
+        };
+    }
+
+    // Closed schemas are derived at compile time; no reflection or runtime type scanning.
+    private String nativeJsonSchema(TypeMirror type, Set<String> visiting) {
+        String scalar = switch (type.toString()) {
+            case "java.lang.String" -> "string";
+            case "int", "java.lang.Integer" -> "int";
+            case "long", "java.lang.Long" -> "long";
+            case "boolean", "java.lang.Boolean" -> "boolean";
+            case "double", "java.lang.Double" -> "double";
+            default -> null;
+        };
+        if (scalar != null) return "\"" + scalar + "\"";
+        if (!(type instanceof javax.lang.model.type.DeclaredType declared)
+                || !(declared.asElement() instanceof TypeElement element)) return null;
+        if (visiting.size() >= 16) return null;
+        String name = element.getQualifiedName().toString();
+        if (!visiting.add(name)) return null;
+        try {
+            if (name.equals("java.util.List") && declared.getTypeArguments().size() == 1) {
+                String item = nativeJsonSchema(declared.getTypeArguments().get(0), visiting);
+                return item == null ? null : "{\"list\":" + item + "}";
+            }
+            if (element.getKind() != javax.lang.model.element.ElementKind.RECORD
+                    || !declared.getTypeArguments().isEmpty() || element.getRecordComponents().size() > 64) return null;
+            List<String> fields = new ArrayList<>();
+            for (var component : element.getRecordComponents()) {
+                String fieldSchema = nativeJsonSchema(component.asType(), visiting);
+                if (fieldSchema == null) return null;
+                fields.add("[\"" + component.getSimpleName() + "\"," + fieldSchema + "]");
+            }
+            String binaryName = processingEnv.getElementUtils().getBinaryName(element).toString();
+            return "{\"record\":\"" + binaryName + "\",\"fields\":[" + String.join(",", fields) + "]}";
+        } finally { visiting.remove(name); }
+    }
+
+    private static boolean isByteArray(TypeMirror type) {
+        return type.getKind() == TypeKind.ARRAY
+                && ((ArrayType) type).getComponentType().getKind() == TypeKind.BYTE;
+    }
+
+    private String nativeRequestSchema(ExecutableElement method) {
+        if (method.getParameters().isEmpty() || method.getParameters().size() > 64) return null;
+        List<String> fields = new ArrayList<>();
+        for (var parameter : method.getParameters()) {
+            String schema = nativeJsonSchema(parameter.asType(), new HashSet<>());
+            if (schema == null) return null;
+            fields.add("[\"" + parameter.getSimpleName() + "\"," + schema + "]");
+        }
+        return "{\"record\":\"arguments\",\"fields\":[" + String.join(",", fields) + "]}";
+    }
+
+    private void appendPackedValue(StringBuilder out, TypeMirror type, String value, int depth, String prefix) {
+        if (type instanceof javax.lang.model.type.DeclaredType declared
+                && declared.asElement() instanceof TypeElement element
+                && element.getKind() == javax.lang.model.element.ElementKind.RECORD) {
+            String local = prefix + "record" + depth;
+            out.append("        var ").append(local).append(" = ").append(value).append(";\n")
+                    .append("        if (").append(prefix).append("writer.present(").append(local).append(")) {\n");
+            for (var component : element.getRecordComponents()) {
+                out.append("        {\n");
+                appendPackedValue(out, component.asType(), local + "." + component.getSimpleName() + "()", depth + 1, prefix);
+                out.append("        }\n");
+            }
+            out.append("        }\n");
+        } else if (type instanceof javax.lang.model.type.DeclaredType declared
+                && declared.asElement().toString().equals("java.util.List")) {
+            String local = prefix + "list" + depth;
+            out.append("        var ").append(local).append(" = ").append(value).append(";\n")
+                    .append("        if (").append(prefix).append("writer.list(").append(local).append(")) {\n")
+                    .append("        for (var ").append(prefix).append("item").append(depth).append(" : ").append(local).append(") {\n");
+            appendPackedValue(out, declared.getTypeArguments().get(0), prefix + "item" + depth, depth + 1, prefix);
+            out.append("        }\n        }\n");
+        } else out.append("        ").append(prefix).append("writer.value(").append(value).append(");\n");
     }
 
     private static String referenceExpression(String serviceType, GenerateNativeDubboClient config) {
@@ -346,9 +437,43 @@ public final class NativeDubboClientProcessor extends AbstractProcessor {
         out.append("    public CompletableFuture<").append(resultType).append("> ")
                 .append(methodName).append(suffix).append('(')
                 .append(parameterDeclarations(method)).append(") {\n");
-        String invocation = methodName + "."
-                + (nativeJson ? "invokeNativeJsonResponseAsync" : "invokeAsync")
-                + "(" + argumentNames(method) + ")";
+        String requestSchema = nativeJson && !supportsNativeJson(method) ? nativeRequestSchema(method) : null;
+        if (requestSchema != null) {
+            String prefix = "_native";
+            while (hasParameterPrefix(method, prefix)) prefix += "_";
+            String packedMethod = methodName + "PackedNativeJsonAsync";
+            String invocation = packedMethod + "(" + argumentNames(method) + ")";
+            if (retryReads) out.append("        return retryReads ? DubboReadRetry.onceOnConnectionAbort(true, () -> ")
+                    .append(invocation).append(") : ").append(invocation).append(";\n");
+            else out.append("        return ").append(invocation).append(";\n");
+            out.append("    }\n\n    private CompletableFuture<NativeResponseHandle> ").append(packedMethod)
+                    .append('(').append(parameterDeclarations(method)).append(") {\n")
+                    .append("        try (var ").append(prefix).append("writer = com.reactor.rust.dubbo.NativeRequestWriter.borrow()) {\n");
+            // Each parameter has its own lexical scope, so sibling record locals cannot collide.
+            for (var parameter : method.getParameters()) {
+                out.append("        {\n");
+                appendPackedValue(out, parameter.asType(), parameter.getSimpleName().toString(), 0, prefix);
+                out.append("        }\n");
+            }
+            String response = isByteArray(method.getReturnType()) ? "" : nativeJsonSchema(method.getReturnType(), new HashSet<>());
+            out.append("        return ").append(methodName).append(".invokeNativeEncodedJsonResponseAsync(\"")
+                    .append(escape(requestSchema)).append("\", \"").append(escape(response)).append("\", ").append(prefix).append("writer);\n")
+                    .append("        }\n    }\n\n");
+            return;
+        }
+        String arguments = argumentNames(method);
+        boolean schemaPath = nativeJson && !supportsNativeJson(method);
+        if ((!nativeJson || schemaPath) && method.getParameters().size() == 1
+                && method.getParameters().get(0).asType().getKind() == TypeKind.ARRAY) {
+            // An Object[] argument must remain one argument, not expand into varargs.
+            arguments = "(Object) " + arguments;
+        }
+        String invocation = schemaPath
+                ? methodName + ".invokeNativeTypedJsonResponseAsync(\""
+                    + escape(nativeJsonSchema(method.getReturnType(), new HashSet<>())) + "\""
+                    + (arguments.isEmpty() ? "" : ", " + arguments) + ")"
+                : methodName + "." + (nativeJson ? "invokeNativeJsonResponseAsync" : "invokeAsync")
+                    + "(" + arguments + ")";
         if (retryReads) {
             out.append("        if (!retryReads) {\n")
                     .append("            return ").append(invocation).append(";\n")
@@ -359,6 +484,10 @@ public final class NativeDubboClientProcessor extends AbstractProcessor {
             out.append("        return ").append(invocation).append(";\n");
         }
         out.append("    }\n\n");
+    }
+
+    private static boolean hasParameterPrefix(ExecutableElement method, String prefix) {
+        return method.getParameters().stream().anyMatch(p -> p.getSimpleName().toString().startsWith(prefix));
     }
 
     private String invokerExpression(ExecutableElement method) {

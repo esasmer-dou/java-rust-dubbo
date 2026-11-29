@@ -64,6 +64,180 @@ class NativeProviderTest {
             assertEquals("normalized", value.rows().getFirst().text());
         } finally { in.detach(); out.detach(); }
     }
+    @Test void malformedEnumNameRejectsWithCodecErrorAndCodecRecovers() {
+        var out = new Hessian2Output(); var in = new Hessian2Input();
+        try {
+            out.attach(ByteBuffer.allocateDirect(4096), 0);
+            for (String name : new String[]{null, "UNKNOWN"}) {
+                in.detach(); out.rewind(0);
+                writePageHeader(out); out.writeListStart(1);
+                out.writeObjectStart(NativeFixtures.Row.class.getName(), new String[]{"text","id","state"});
+                out.writeString("row"); out.writeLong(1);
+                out.writeObjectStart(NativeFixtures.State.class.getName(), new String[]{"name"});
+                out.writeString(name);
+                out.writeMapStart(); out.writeMapEnd(); writePageTail(out);
+                in.attach(out.buffer(), out.position(), 32);
+                var error = assertThrows(DubboCodecException.class,
+                        () -> CONTRACT.readArguments(method("echo").id(), in));
+                assertEquals(name == null ? "Null enum constant" : "Unknown enum constant", error.getMessage());
+                assertCodecRecovers(out, in);
+            }
+        } finally { in.detach(); out.detach(); }
+    }
+    @Test void reorderedRecordFieldsPreserveValuesAndCanonicalConstruction() {
+        var out = new Hessian2Output(); var in = new Hessian2Input();
+        try {
+            out.attach(ByteBuffer.allocateDirect(4096), 0);
+            out.writeObjectStart(NativeFixtures.Page.class.getName(), new String[]{"amount","letter","counts","flag","rows"});
+            out.writeDouble(1.5); out.writeInt('x');
+            out.writeMapStart(); out.writeString("n"); out.writeInt(7); out.writeMapEnd(); out.writeInt(-2);
+            out.writeListStart(1);
+            out.writeObjectStart(NativeFixtures.Row.class.getName(), new String[]{"state","id","text"});
+            out.writeNull(); out.writeLong(9); out.writeString("  row  ");
+            in.attach(out.buffer(), out.position(), 32);
+            var expected = new NativeFixtures.Page(List.of(new NativeFixtures.Row("row", 9L, null)), Map.of("n", 7), (byte)-2, 'x', 1.5);
+            assertEquals(expected, CONTRACT.readArguments(method("echo").id(), in)[0]);
+            assertEquals(0, in.remaining());
+        } finally { in.detach(); out.detach(); }
+    }
+    @Test void duplicateRecordFieldRejectsAndCodecRecovers() {
+        var out = new Hessian2Output(); var in = new Hessian2Input();
+        try {
+            out.attach(ByteBuffer.allocateDirect(4096), 0);
+            out.writeObjectStart(NativeFixtures.Page.class.getName(), new String[]{"rows","rows","flag","letter","amount"});
+            out.writeNull(); out.writeNull(); out.writeInt(0); out.writeInt('x'); out.writeDouble(0);
+            in.attach(out.buffer(), out.position(), 32);
+            var error = assertThrows(DubboCodecException.class, () -> CONTRACT.readArguments(method("echo").id(), in));
+            assertEquals("Duplicate field", error.getMessage());
+            assertCodecRecovers(out, in);
+        } finally { in.detach(); out.detach(); }
+    }
+    @Test void missingRecordFieldRejectsWithoutDefaultsAndCodecRecovers() {
+        var out = new Hessian2Output(); var in = new Hessian2Input();
+        try {
+            out.attach(ByteBuffer.allocateDirect(4096), 0);
+            out.writeObjectStart(NativeFixtures.Page.class.getName(), new String[]{"rows","counts","flag","letter"});
+            out.writeNull(); out.writeMapStart(); out.writeMapEnd(); out.writeInt(0); out.writeInt('x');
+            in.attach(out.buffer(), out.position(), 32);
+            var error = assertThrows(DubboCodecException.class, () -> CONTRACT.readArguments(method("echo").id(), in));
+            assertEquals("Schema mismatch", error.getMessage());
+            assertCodecRecovers(out, in);
+        } finally { in.detach(); out.detach(); }
+    }
+    @Test void resolvedListAndMapAliasesRejectAndCodecRecovers() {
+        var out = new Hessian2Output(); var in = new Hessian2Input();
+        var seed = new NativeFixtures.Page(List.of(), Map.of(), (byte)0, 'x', 0);
+        try {
+            out.attach(ByteBuffer.allocateDirect(4096), 0);
+            for (boolean mapAlias : new boolean[]{false, true}) {
+                in.detach(); out.rewind(0);
+                CONTRACT.writeArguments(method("echo").id(), out, new Object[]{seed});
+                writePageHeader(out);
+                if (mapAlias) out.writeListStart(0);
+                // The preceding Page reserves reference 0, its list 1 and its map 2.
+                out.buffer().put((byte)'Q'); out.writeInt(mapAlias ? 2 : 1);
+                if (!mapAlias) { out.writeMapStart(); out.writeMapEnd(); }
+                writePageTail(out);
+                in.attach(out.buffer(), out.position(), 32);
+                assertEquals(seed, CONTRACT.readArguments(method("echo").id(), in)[0]);
+                assertEquals(3, in.referenceCount());
+                var error = assertThrows(DubboCodecException.class, () -> CONTRACT.readArguments(method("echo").id(), in));
+                assertEquals("Collection aliases are unsupported", error.getMessage());
+                assertCodecRecovers(out, in);
+            }
+        } finally { in.detach(); out.detach(); }
+    }
+    @Test void listGeneratedBoundAccepts4096Rejects4097AndCodecRecovers() {
+        var out = new Hessian2Output(); var in = new Hessian2Input();
+        int id = method("echo").id();
+        try {
+            out.attach(ByteBuffer.allocateDirect(65536), 0);
+            var accepted = new NativeFixtures.Page(Collections.nCopies(4096, null), Map.of(), (byte)0, 'x', 0);
+            CONTRACT.writeResult(id, out, accepted);
+            in.attach(out.buffer(), out.position(), 4097);
+            assertEquals(accepted, CONTRACT.readResult(id, in)); assertEquals(0, in.remaining());
+            in.detach(); out.rewind(0);
+            var rejected = new NativeFixtures.Page(Collections.nCopies(4097, null), Map.of(), (byte)0, 'x', 0);
+            var writeError = assertThrows(DubboCodecException.class, () -> CONTRACT.writeResult(id, out, rejected));
+            assertEquals("Collection exceeds generated bound", writeError.getMessage());
+            assertCodecRecovers(out, in);
+            in.detach(); out.rewind(0);
+            writePageHeader(out); out.writeListStart(4097);
+            for (int i = 0; i < 4097; i++) out.writeNull();
+            out.writeMapStart(); out.writeMapEnd(); writePageTail(out);
+            // A larger reader limit isolates the generated 4096-item guard.
+            in.attach(out.buffer(), out.position(), 4097);
+            var readError = assertThrows(DubboCodecException.class, () -> CONTRACT.readArguments(id, in));
+            assertEquals("Collection exceeds generated bound", readError.getMessage());
+            assertCodecRecovers(out, in);
+        } finally { in.detach(); out.detach(); }
+    }
+    @Test void declaredListLimitRejectsBeforePayloadDecodeAndCodecRecovers() {
+        var out = new Hessian2Output(); var in = new Hessian2Input();
+        try {
+            out.attach(ByteBuffer.allocateDirect(4096), 0);
+            for (int size : new int[]{4097, Integer.MAX_VALUE}) {
+                in.detach(); out.rewind(0);
+                writePageHeader(out); out.writeListStart(size);
+                // No element payload: the generated bound must run before allocation or decoding.
+                in.attach(out.buffer(), out.position(), Integer.MAX_VALUE);
+                var error = assertThrows(DubboCodecException.class,
+                        () -> CONTRACT.readArguments(method("echo").id(), in));
+                assertEquals("Collection exceeds generated bound", error.getMessage());
+                assertEquals(0, in.remaining());
+                assertCodecRecovers(out, in);
+            }
+        } finally { in.detach(); out.detach(); }
+    }
+    @Test void unknownLengthListsPreserveBoundAndCodecRecovery() {
+        var out = new Hessian2Output(); var in = new Hessian2Input();
+        try {
+            out.attach(ByteBuffer.allocateDirect(65536), 0);
+            for (int size : new int[]{0, 4096, 4097}) {
+                in.detach(); out.rewind(0);
+                writePageHeader(out); out.buffer().put((byte)'W');
+                for (int i = 0; i < size; i++) out.writeNull();
+                out.buffer().put((byte)'Z');
+                out.writeMapStart(); out.writeMapEnd(); writePageTail(out);
+                in.attach(out.buffer(), out.position(), 4097);
+                if (size <= 4096) {
+                    var expected = new NativeFixtures.Page(Collections.nCopies(size, null), Map.of(), (byte)0, 'x', 0);
+                    assertEquals(expected, CONTRACT.readArguments(method("echo").id(), in)[0]);
+                    assertEquals(0, in.remaining());
+                } else {
+                    var error = assertThrows(DubboCodecException.class,
+                            () -> CONTRACT.readArguments(method("echo").id(), in));
+                    assertEquals("Collection exceeds generated bound", error.getMessage());
+                }
+                assertCodecRecovers(out, in);
+            }
+        } finally { in.detach(); out.detach(); }
+    }
+    @Test void mapGeneratedBoundAccepts4096Rejects4097AndCodecRecovers() {
+        var out = new Hessian2Output(); var in = new Hessian2Input();
+        int id = method("echo").id();
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (int i = 0; i < 4096; i++) counts.put(Integer.toString(i), null);
+        try {
+            out.attach(ByteBuffer.allocateDirect(65536), 0);
+            var page = new NativeFixtures.Page(null, counts, (byte)0, 'x', 0);
+            CONTRACT.writeResult(id, out, page);
+            in.attach(out.buffer(), out.position(), 4097);
+            assertEquals(page, CONTRACT.readResult(id, in)); assertEquals(0, in.remaining());
+            in.detach(); out.rewind(0); counts.put("4096", null);
+            var writeError = assertThrows(DubboCodecException.class, () -> CONTRACT.writeResult(id, out, page));
+            assertEquals("Collection exceeds generated bound", writeError.getMessage());
+            assertCodecRecovers(out, in);
+            in.detach(); out.rewind(0);
+            writePageHeader(out); out.writeNull(); out.writeMapStart();
+            for (var entry : counts.entrySet()) { out.writeString(entry.getKey()); out.writeNull(); }
+            out.writeMapEnd(); writePageTail(out);
+            in.attach(out.buffer(), out.position(), 4097);
+            var readError = assertThrows(DubboCodecException.class, () -> CONTRACT.readArguments(id, in));
+            assertEquals("Collection exceeds generated bound", readError.getMessage());
+            assertCodecRecovers(out, in);
+        } finally { in.detach(); out.detach(); }
+    }
     @Test void collectionBoundBeforeAllocationAndScalarRanges() {
         var out = new Hessian2Output(); var in = new Hessian2Input();
         try {
@@ -131,6 +305,19 @@ class NativeProviderTest {
         assertThrows(IllegalStateException.class,()->NativeProviderFactory.validateNativeAdmission(good.replace("\"providerConnectionAdmissionLimit\":256","\"providerConnectionAdmissionLimit\":0")));
         assertThrows(IllegalStateException.class,()->NativeProviderFactory.validateNativeAdmission(good.replace("33554432","9999999999999999999999999999999")));
         assertThrows(IllegalStateException.class,()->NativeProviderFactory.validateNativeAdmission(good.replace("33554432,","33554432,\"providerWireBytesLimit\":33554432,")));
+    }
+    private static void writePageHeader(Hessian2Output out) {
+        out.writeObjectStart(NativeFixtures.Page.class.getName(), new String[]{"rows","counts","flag","letter","amount"});
+    }
+    private static void writePageTail(Hessian2Output out) { out.writeInt(0); out.writeInt('x'); out.writeDouble(0); }
+    private static void assertCodecRecovers(Hessian2Output out, Hessian2Input in) {
+        in.detach(); out.rewind(0);
+        var page = new NativeFixtures.Page(List.of(new NativeFixtures.Row("fresh", 7L, null)), Map.of("fresh", 1), (byte)1, 'r', 2.5);
+        CONTRACT.writeArguments(method("echo").id(), out, new Object[]{page});
+        in.attach(out.buffer(), out.position(), 32);
+        assertEquals(0, in.referenceCount());
+        assertEquals(page, CONTRACT.readArguments(method("echo").id(), in)[0]);
+        assertEquals(0, in.remaining());
     }
     private static NativeServiceContract.Method method(String name) { return CONTRACT.methods().stream().filter(m -> m.name().equals(name)).findFirst().orElseThrow(); }
     private static Object roundTrip(String name, Object arg) {

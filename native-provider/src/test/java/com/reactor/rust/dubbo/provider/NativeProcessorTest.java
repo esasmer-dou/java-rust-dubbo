@@ -19,6 +19,51 @@ class NativeProcessorTest {
         var result = compile("public record Data(String name, Long id) {} public interface S { Data read(Data input); }");
         assertTrue(result.success, result.errors);
     }
+    @Test void rawListRejectedAtCompileTime() {
+        rejects("public interface S { java.util.List read(); }", "List requires concrete element type");
+    }
+    @Test void wildcardListRejectedAtCompileTime() {
+        rejects("public interface S { java.util.List<? extends String> read(); }", "Unsupported static codec type");
+    }
+    @Test void objectResultRejectedWithoutReflectiveFallback() {
+        rejects("public interface S { Object read(); }", "Unsupported static codec type");
+    }
+    @Test void mutableBeanRejectedWithoutReflectiveFallback() {
+        rejects("public static final class Data { public String text; } public interface S { Data read(); }", "Unsupported static codec type");
+    }
+    @Test void decimalRejectedAtCompileTime() {
+        rejects("public interface S { java.math.BigDecimal read(); }", "Unsupported static codec type");
+    }
+    @Test void temporalResultRejectedAtCompileTime() {
+        rejects("public interface S { java.time.Instant read(); }", "Unsupported static codec type");
+    }
+    @Test void optionalResultRejectedAtCompileTime() {
+        rejects("public interface S { java.util.Optional<String> read(); }", "Unsupported static codec type");
+    }
+    @Test void nonByteArrayRejectedAtCompileTime() {
+        rejects("public interface S { int[] read(); }", "Unsupported static codec type");
+    }
+    @Test void genericRecordRejectedAtCompileTime() {
+        rejects("public record Data<T>(T value) {} public interface S { Data<String> read(); }", "Generic records are not supported");
+    }
+    @Test void genericMethodRejectedAtCompileTime() {
+        rejects("public interface S { <T> T read(); }", "Generic methods are not supported");
+    }
+    @Test void nestedRecordEnumListAndMapGenerateTypedCode() throws java.io.IOException {
+        var result = compile("public enum State { NEW, ACTIVE } "
+                + "public record Item(String text, Long id, State state) {} "
+                + "public record Page(java.util.List<Item> rows, java.util.Map<String,java.util.List<Item>> index) {} "
+                + "public interface S { Page read(Page input); }");
+        assertTrue(result.success, result.errors);
+        String generated = java.nio.file.Files.readString(temp.resolve("proof/Bind__NativeProvider.java"));
+        assertTrue(generated.contains("new proof.Definition.Item("));
+        assertTrue(generated.contains("new proof.Definition.Page("));
+        assertTrue(generated.contains("NativeProviderCodec.collectionSize(size,4096);java.util.ArrayList"));
+        assertTrue(generated.contains("case null -> throw new DubboCodecException(\"Null enum constant\")"));
+        assertFalse(generated.contains("java.lang.reflect"));
+        assertFalse(generated.contains("readObject("));
+        assertFalse(generated.contains("writeObject("));
+    }
     private void rejects(String declarations, String expected) {
         var result = compile(declarations); assertFalse(result.success); assertTrue(result.errors.contains(expected), result.errors);
     }

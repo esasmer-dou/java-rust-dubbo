@@ -66,7 +66,6 @@ class NativeDubboClientProcessorTest {
                     null,
                     List.of(
                             "--release", "21",
-                            "-proc:only",
                             "-classpath", System.getProperty("java.class.path"),
                             "-d", classesDir.toString(),
                             "-s", generatedDir.toString()),
@@ -88,7 +87,9 @@ class NativeDubboClientProcessorTest {
         assertTrue(generated.contains(
                 "support.referenceBuilder(generated.fixture.ClientDefinition.Service.class)"
                         + ".version(\"0.0.0\").build()"));
-        assertTrue(generated.contains("loadNativeJsonAsync(long id)"));
+        assertTrue(generated.contains("loadAsync(long id)"));
+        assertTrue(generated.contains("loadNativeJsonAsync"));
+        assertTrue(Files.exists(classesDir.resolve("generated/fixture/GeneratedClient.class")));
         assertTrue(generated.contains("if (!retryReads)"));
         assertTrue(generated.contains("import com.reactor.rust.dubbo.policy.DubboReadRetry;"));
         assertTrue(generated.contains("return client.nativeMetricsJson()"));
@@ -97,6 +98,81 @@ class NativeDubboClientProcessorTest {
                 generatedDir.resolve("generated/fixture/NoRetryClient.java"),
                 StandardCharsets.UTF_8);
         assertFalse(noRetry.contains("DubboReadRetry"));
+    }
+
+    @Test
+    void compilesOnlySupportedNativeJsonSignaturesAndKeepsTypedMethods() throws Exception {
+        Path sourceDir = Files.createDirectories(tempDir.resolve("signatures-src/generated/fixture"));
+        Path generatedDir = Files.createDirectories(tempDir.resolve("signatures-generated"));
+        Path classesDir = Files.createDirectories(tempDir.resolve("signatures-classes"));
+        Path source = sourceDir.resolve("Signatures.java");
+        Files.writeString(source, """
+                package generated.fixture;
+                import com.reactor.rust.dubbo.codegen.GenerateNativeDubboClient;
+                @GenerateNativeDubboClient(service = Signatures.Service.class, retryReads = true)
+                public final class Signatures {
+                    public record Command(String name) {}
+                    public interface Service {
+                        byte[] noArgs();
+                        byte[] binary(byte[] request);
+                        byte[] update(long id, byte[] request);
+                        byte[] byId(long id);
+                        byte[] byLimit(int limit);
+                        byte[] enabled(boolean active);
+                        byte[] boxedSingle(Long id);
+                        byte[] narrow(short id);
+                        byte[] byName(String name);
+                        byte[] record(Command request);
+                        byte[] widened(int id, byte[] request);
+                        byte[] boxed(Long id, byte[] request);
+                        byte[] extra(long id, byte[] request, boolean active);
+                        byte[] objectArray(Byte[] request);
+                        byte[] matrix(byte[][] request);
+                        Byte[] boxedResult();
+                        java.util.List<Command> list(Command request);
+                        Command one(int id);
+                        byte[] nested(java.util.List<Command> _nativewriter, Command _writer);
+                        java.util.Map<String, Command> unsupportedMap();
+                        Recursive unsupportedRecursive();
+                    }
+                    public record Recursive(Recursive next) {}
+                }
+                """, StandardCharsets.UTF_8);
+
+        DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
+        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+        try (StandardJavaFileManager files = compiler.getStandardFileManager(
+                diagnostics, null, StandardCharsets.UTF_8)) {
+            JavaCompiler.CompilationTask task = compiler.getTask(
+                    null, files, diagnostics,
+                    List.of("--release", "21", "-classpath", System.getProperty("java.class.path"),
+                            "-d", classesDir.toString(), "-s", generatedDir.toString()),
+                    null, files.getJavaFileObjects(source.toFile()));
+            task.setProcessors(List.of(new NativeDubboClientProcessor()));
+            assertTrue(task.call(), () -> diagnostics.getDiagnostics().toString());
+        }
+
+        String generated = Files.readString(
+                generatedDir.resolve("generated/fixture/SignaturesGenerated.java"), StandardCharsets.UTF_8);
+        for (String method : List.of("noArgs", "binary", "update", "byId", "byLimit", "enabled", "list", "one",
+                "boxedSingle", "byName", "record", "nested")) {
+            assertTrue(generated.contains(method + "NativeJsonAsync("), method);
+        }
+        for (String method : List.of("narrow", "widened", "boxed", "extra",
+                "objectArray", "matrix", "boxedResult", "unsupportedMap", "unsupportedRecursive")) {
+            assertFalse(generated.contains(method + "NativeJsonAsync("), method);
+            assertTrue(generated.contains(method + "Async("), method);
+        }
+        assertTrue(Files.exists(classesDir.resolve("generated/fixture/SignaturesGenerated.class")));
+        assertTrue(generated.contains("objectArray.invokeAsync((Object) request)"));
+        assertTrue(generated.contains("matrix.invokeAsync((Object) request)"));
+        assertTrue(generated.contains("binary.invokeAsync((Object) request)"));
+        assertTrue(generated.contains("list.invokeNativeEncodedJsonResponseAsync("));
+        assertTrue(generated.contains("_native_writer.list(_native_list0)"));
+        assertFalse(generated.contains("list.invokeNativeTypedJsonResponseAsync("));
+        assertTrue(generated.contains("Signatures$Command"));
+        assertFalse(diagnostics.getDiagnostics().stream().anyMatch(d ->
+                d.getMessage(null).contains("non-varargs call")), () -> diagnostics.getDiagnostics().toString());
     }
 
     @Test

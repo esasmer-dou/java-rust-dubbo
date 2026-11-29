@@ -5,7 +5,6 @@ import java.util.concurrent.CompletableFuture;
 public final class NativeDubboBridge {
 
     private static final int EXPECTED_DUBBO_NATIVE_ABI_VERSION = 7;
-    private static final byte[] EMPTY_BYTES = new byte[0];
     private static final PendingNativeDubboInvocations PENDING = new PendingNativeDubboInvocations();
     private static AsyncConfig asyncConfig;
 
@@ -52,6 +51,7 @@ public final class NativeDubboBridge {
         if (id <= 0) {
             throw new DubboConsumerException("Failed to create native Dubbo client");
         }
+        PENDING.openClient(id);
         return id;
     }
 
@@ -193,7 +193,7 @@ public final class NativeDubboBridge {
                     group,
                     version,
                     methodName,
-                    arg0 == null ? EMPTY_BYTES : arg0,
+                    arg0,
                     timeoutMs,
                     pending.callbackId());
             if (!accepted) {
@@ -225,7 +225,7 @@ public final class NativeDubboBridge {
                     version,
                     methodName,
                     arg0,
-                    arg1 == null ? EMPTY_BYTES : arg1,
+                    arg1,
                     timeoutMs,
                     pending.callbackId());
             if (!accepted) {
@@ -233,6 +233,21 @@ public final class NativeDubboBridge {
             } else {
                 PENDING.accepted(pending, timeoutMs);
             }
+        } catch (RuntimeException | LinkageError error) {
+            PENDING.rejected(pending, error);
+        }
+        return pending.future();
+    }
+
+    static CompletableFuture<NativeResponseHandle> invokePrimitiveArgNativeJsonAsync(
+            int clientId, String serviceName, String group, String version, String methodName,
+            int kind, long value, int timeoutMs) {
+        var pending = PENDING.beginNativeResponse(clientId);
+        try {
+            boolean accepted = nativeInvokePrimitiveArgNativeJsonAsync(
+                    clientId, serviceName, group, version, methodName, kind, value, timeoutMs, pending.callbackId());
+            if (!accepted) PENDING.rejected(pending, "Native Dubbo async queue rejected the call");
+            else PENDING.accepted(pending, timeoutMs);
         } catch (RuntimeException | LinkageError error) {
             PENDING.rejected(pending, error);
         }
@@ -394,6 +409,76 @@ public final class NativeDubboBridge {
 
     private static native boolean nativeInvokeAsync(int clientId, byte[] requestBody, int timeoutMs, long callbackId);
 
+    static int registerJsonSchema(int clientId, String schema) {
+        return nativeRegisterJsonSchema(clientId, schema);
+    }
+
+    static CompletableFuture<byte[]> invokeRangeAsync(int clientId, byte[] bytes, int length, int timeoutMs) {
+        var pending = PENDING.begin(clientId);
+        try {
+            if (nativeInvokeRangeAsync(clientId, bytes, length, timeoutMs, pending.callbackId(), 0)) {
+                PENDING.accepted(pending, timeoutMs);
+            } else PENDING.rejected(pending, "Native Dubbo async queue rejected call");
+        } catch (RuntimeException | LinkageError error) { PENDING.rejected(pending, error); }
+        return pending.future();
+    }
+
+    static CompletableFuture<NativeResponseHandle> invokeSchemaAsync(
+            int clientId, byte[] bytes, int length, int timeoutMs, int schemaId) {
+        var pending = PENDING.beginNativeResponse(clientId);
+        try {
+            if (nativeInvokeRangeAsync(clientId, bytes, length, timeoutMs, pending.callbackId(), schemaId)) {
+                PENDING.accepted(pending, timeoutMs);
+            } else PENDING.rejected(pending, "Native Dubbo async queue rejected call");
+        } catch (RuntimeException | LinkageError error) { PENDING.rejected(pending, error); }
+        return pending.future();
+    }
+
+    private static native int nativeRegisterJsonSchema(int clientId, String schema);
+    static CompletableFuture<NativeResponseHandle> invokeEncodedAsync(int clientId, String service,
+            String group, String version, String method, String descriptor, NativeRequestWriter request,
+            int timeoutMs, int inputSchemaId, int outputSchemaId) {
+        var pending = PENDING.beginNativeResponse(clientId);
+        try {
+            if (nativeInvokeEncodedAsync(clientId, service, group, version, method, descriptor,
+                    request.bytes(), request.length(), timeoutMs, pending.callbackId(), inputSchemaId, outputSchemaId)) {
+                PENDING.accepted(pending, timeoutMs);
+            } else PENDING.rejected(pending, "Native Dubbo async queue rejected call");
+        } catch (RuntimeException | LinkageError error) { PENDING.rejected(pending, error); }
+        return pending.future();
+    }
+    static int registerRequestPlan(int clientId, String service, String group, String version,
+            String method, String descriptor, int timeoutMs, int inputSchemaId, int outputSchemaId) {
+        return nativeRegisterRequestPlan(clientId, service, group, version, method, descriptor,
+                timeoutMs, inputSchemaId, outputSchemaId);
+    }
+
+    static CompletableFuture<NativeResponseHandle> invokePreparedAsync(
+            int clientId, int planId, NativeRequestWriter request, int timeoutMs) {
+        var pending = PENDING.beginNativeResponse(clientId);
+        try {
+            if (nativeInvokePreparedAsync(clientId, planId, request.bytes(), request.length(), pending.callbackId())) {
+                PENDING.accepted(pending, timeoutMs);
+            } else {
+                PENDING.rejected(pending, "Native Dubbo async queue rejected the call");
+            }
+        } catch (RuntimeException | LinkageError error) {
+            PENDING.rejected(pending, error);
+        }
+        return pending.future();
+    }
+
+    private static native int nativeRegisterRequestPlan(int clientId, String service, String group,
+            String version, String method, String descriptor, int timeoutMs, int inputSchemaId, int outputSchemaId);
+    private static native boolean nativeInvokePreparedAsync(
+            int clientId, int planId, byte[] packed, int length, long callbackId);
+
+    private static native boolean nativeInvokeEncodedAsync(int clientId, String service, String group,
+            String version, String method, String descriptor, byte[] bytes, int length,
+            int timeoutMs, long callbackId, int inputSchemaId, int outputSchemaId);
+    private static native boolean nativeInvokeRangeAsync(int clientId, byte[] bytes, int length,
+            int timeoutMs, long callbackId, int schemaId);
+
     private static native byte[] nativeInvokeByteArrayNoArgs(
             int clientId,
             String serviceName,
@@ -440,6 +525,10 @@ public final class NativeDubboBridge {
             byte[] arg1,
             int timeoutMs,
             long callbackId);
+
+    private static native boolean nativeInvokePrimitiveArgNativeJsonAsync(
+            int clientId, String serviceName, String group, String version, String methodName,
+            int kind, long value, int timeoutMs, long callbackId);
 
     private static native void nativeCloseClient(int clientId);
 

@@ -38,6 +38,15 @@ public final class LegacyCodecSupport {
         }
     }
 
+    /** Returns the codec-free view; the optional codec class is linked only inside this call. */
+    public static BorrowedRequest borrowRequest(Object plan, Object[] args, int timeoutMs) {
+        try {
+            return NativeDubboLegacyCodec.borrowRequest(plan, args, timeoutMs);
+        } catch (NoClassDefFoundError missing) {
+            throw unavailable(missing);
+        }
+    }
+
     private static DubboConsumerException unavailable(NoClassDefFoundError missing) {
         return new DubboConsumerException("This Dubbo method requires Hessian legacy encoding/decoding. "
                 + "Use the full java-rust-dubbo artifact or add the legacy Hessian artifact/classifier. "

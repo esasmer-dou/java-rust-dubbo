@@ -65,6 +65,41 @@ public abstract class JdbcRepository implements AutoCloseable {
         }
     }
 
+    /** Visits at most maxRows on this thread; no cursor or mapped row is retained here. */
+    protected final <T> int forEachRow(
+            String operation,
+            String sql,
+            SqlBinder binder,
+            RowMapper<T> mapper,
+            int maxRows,
+            RowSink<T> sink) {
+        if (maxRows < 1) throw new IllegalArgumentException("maxRows must be positive");
+        Objects.requireNonNull(binder, "binder");
+        Objects.requireNonNull(mapper, "mapper");
+        Objects.requireNonNull(sink, "sink");
+        ensureInitialized();
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setMaxRows(maxRows);
+            statement.setFetchSize(maxRows);
+            binder.bind(statement);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                int count = 0;
+                while (count < maxRows) {
+                    if (Thread.currentThread().isInterrupted()) {
+                        throw new InterruptedException("JDBC row query interrupted");
+                    }
+                    if (!resultSet.next()) break;
+                    count++;
+                    if (!sink.accept(mapper.map(resultSet))) break;
+                }
+                return count;
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException(operation + " failed", e);
+        }
+    }
+
     protected final <T> T queryOne(
             String operation,
             String sql,
@@ -117,6 +152,12 @@ public abstract class JdbcRepository implements AutoCloseable {
     @FunctionalInterface
     public interface RowMapper<T> {
         T map(ResultSet row) throws Exception;
+    }
+
+    @FunctionalInterface
+    public interface RowSink<T> {
+        /** Return false to stop after this row. The cursor is always closed before returning. */
+        boolean accept(T row) throws Exception;
     }
 
 }

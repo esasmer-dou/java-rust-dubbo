@@ -8,7 +8,6 @@ Bounded Tokio I/O and Java completion pools are isolated. Metadata encoding is r
 
 [Usage guide](docs/functional-operations.md) · [Release notes](docs/RELEASE_NOTES_v0.9.2.md)
 
-
 New usage guide: [Explicit, bounded operations](docs/functional-operations.md).
 
 ### Completion Queue Ownership (0.9.2)
@@ -50,12 +49,16 @@ For a configured Tokio client, completion workers attach to the JVM before the
 client is returned. Thread startup and the two immutable JSON metadata strings
 are not deferred to its first RPC. This does not invoke a provider business method.
 
-Rust still enforces each RPC deadline. The Java lost-callback safety guard uses
-one shared check while calls are pending, instead of one timer and cleanup callback
+Unreleased source change: Rust still enforces each RPC deadline. The Java lost-callback safety guard uses
+one shared check while clients are open, instead of one timer and cleanup callback
 per RPC. It reuses the JDK's delayed-completion facility; there is no new Java
 executor. The guard keeps its existing extra one-second grace period, with up to
 50 ms check granularity. Normal RPC timeouts are not increased. Checking stops
-when no calls remain.
+after the last client closes and pending calls are cleared. Close consumers when
+their owning application stops. An open, idle consumer retains the lightweight
+shared check (about 20 ticks per second); it does not create one timer per RPC.
+This source change has not passed every RPS/p99/peak-RSS comparison and is not a
+feature of the published package yet.
 
 Queue capacity is reserved before sending an RPC and released when a completion
 worker dequeues the result. A separate body budget includes both queued and executing
@@ -68,14 +71,15 @@ Java/native artifacts; Dubbo ABI 7 and service annotations are unchanged.
 Unreleased experimental provider work is isolated in the
 [explicit shared-engine adapter](native-provider/README.md)
 ([Turkish](native-provider/README.tr.md)). It is opt-in, not the default provider,
-and reuses the published native engine; it does not implement an acceptor in
-`rust-spring`. Current private DLL/SO builds include bounded connection, response
-and wire-byte admission. Phase 6 is not production accepted: shared-parser
-hardening, the stricter fully lock-free criterion and the full acceptance matrix
-remain open. The preexisting native response registry retains a blocking mutex.
-No RSS or performance acceptance is claimed.
-The new parser-policy source is untested and not in the last verified DLL/SO;
-the new factory requires its capability gauges and rejects those older binaries.
+and reuses the shared JNI native engine; it does not implement an acceptor in
+`rust-spring`. Current source bounds connection, response, wire-byte and parser
+work. Linux functional tests cover the generated codecs and real blocking and
+Tokio-demux consumer calls. These checks do not qualify every platform or prove
+an RSS/RPS improvement.
+The parser-policy and collection-allocation fixes are not in the published
+packages. They require a coordinated Java/native release; do not replace only
+the native file. The factory checks capability gauges and rejects older binaries
+that do not provide the required admission and parser limits.
 
 [![Version](https://img.shields.io/badge/version-0.9.2-blue.svg)](https://github.com/esasmer-dou/java-rust-dubbo/releases/tag/v0.9.2)
 [![REST line](https://img.shields.io/badge/rust--java--rest-4.8.2-green.svg)](https://github.com/esasmer-dou/rust-java-rest/releases/tag/v4.8.2)
@@ -298,8 +302,9 @@ final class CatalogClientDefinition {
 ```
 
 The annotation processor generates `CatalogClient.create(client, support)` and one exact async
-method per Dubbo interface method. A `byte[]` return also gets a `...NativeJsonAsync()` method that
-can keep the response body in Rust native memory. Method descriptors, return types, group, version,
+method per Dubbo interface method. Supported `byte[]` signatures also get a `...NativeJsonAsync()`
+method that can keep the response body in Rust native memory. See the signature table below.
+Method descriptors, return types, group, version,
 retry policy, and optional metrics access are fixed at build time. The generated wrapper does not use
 the dynamic proxy path. `NativeDubboConsumerClient` resolves each Java interface `Method` once while
 the client is created; request handling does not use proxy dispatch, method-name lookup, or reflection.
@@ -442,7 +447,17 @@ public interface CustomerCommandApi {
 }
 ```
 
-These signatures keep request encoding in the Rust Hessian subset and keep the provider JSON response as a native HTTP body handle. Use typed record/list methods only when the consumer must inspect domain fields.
+When called through `invokeNativeJsonResponseAsync(byte[])` or
+`invokeNativeJsonResponseAsync(long, byte[])`, these signatures keep request encoding
+in the Rust Hessian subset. The response body stays native. Ordinary
+`invokeAsync(...)` calls still use the existing Java codec for these arguments.
+Use typed record/list methods when the consumer needs to inspect domain fields.
+
+**Unreleased correction: nullable binary arguments.** The native argument path now
+preserves the difference between `null` and `new byte[0]`. The provider receives a
+Hessian null for the former and an empty binary value for the latter. This applies
+to both signatures above, including reused request templates. Java validation and
+the provider's handling of missing input remain your responsibility.
 
 For REST JSON pass-through, prefer the native HTTP response handle path when possible:
 
@@ -557,9 +572,135 @@ classifier and a Maven profile that physically excludes full-Dubbo and ZooKeeper
 property alone is useful for one general artifact, but it cannot remove unused classes from that
 artifact.
 
-The generated class exposes exact methods such as `nestedCatalogJsonAsync()` and, for a `byte[]`
-result, `nestedCatalogJsonNativeJsonAsync()`. The latter returns `NativeResponseHandle` and avoids
+The generated class exposes exact methods such as `nestedCatalogJsonAsync()` and, for supported
+signatures, `nestedCatalogJsonNativeJsonAsync()`. The latter returns `NativeResponseHandle` and avoids
 materializing the provider JSON body as a Java `byte[]` when the REST endpoint only passes it through.
+
+| Dubbo method signature | Generated async API |
+| --- | --- |
+| `byte[] read()` | `readAsync()` and `readNativeJsonAsync()` |
+| `byte[] read(byte[] request)` | Both APIs; request encoding stays in Rust |
+| `byte[] update(long id, byte[] request)` | Both APIs; request encoding stays in Rust |
+| `byte[] find(int id)` | Both APIs; exact `int` encoding in Rust (unreleased) |
+| `byte[] find(long id)` | Both APIs; exact `long` encoding in Rust (unreleased) |
+| `byte[] filter(boolean enabled)` | Both APIs; boolean encoding in Rust (unreleased) |
+| A supported record or `List<Record>` result | Both APIs; the native helper converts the Hessian response to JSON in Rust (unreleased) |
+| Supported record/list arguments and a JSON `byte[]` or supported typed result | Both APIs; generated accessors pack arguments, Rust encodes Hessian (unreleased) |
+| Other result types | Regular `...Async()`; Java Hessian codec remains in use |
+
+The primitive fast path requires the exact declared `int`, `long`, or `boolean` signature.
+It does not widen `int` to `long` or convert `short`. A boxed `Long` uses the generated schema
+path described below, not the primitive overload. The regular typed API remains available. For
+`byte[]` results, native JSON helpers require bytes that already contain JSON. They do not convert
+arbitrary binary data to JSON. The supported-record path below uses a generated schema instead.
+This selection happens at build time, not on each request.
+
+The three single-primitive helpers are source changes pending release. They require the matching
+Java package and rebuilt native library; an older Dubbo ABI 7 library alone does not provide the new
+JNI export. Do not combine a new generated client with an older native file.
+
+For a provider contract such as `byte[] customerJson(long id)`, pass the JSON through without
+decoding it into a Java DTO:
+
+```java
+import com.reactor.rust.dubbo.http.DubboResponses;
+
+// Inside a handler with an injected generated CustomerClient:
+return DubboResponses.replyAsync(
+        customerClient.customerJsonNativeJsonAsync(customerId),
+        DubboResponses::ok);
+```
+
+Use `replyAsync` when forwarding an HTTP response. It releases a late native body if the HTTP
+reply is cancelled. If you consume a handle manually, close or discard it on every exit path.
+The existing native JSON contract represents a provider's null result as an empty body, not the
+JSON literal `null`. Select the regular typed API when Java business logic needs the returned
+fields. The forwarding helper does not move that business logic into Rust.
+
+#### Forward A Record Or List Without A Java Response Graph (Unreleased)
+
+Choose this path when the REST endpoint only forwards a provider result as JSON:
+
+```java
+public record CustomerView(long id, String name, boolean active) {}
+
+public interface CustomerProviderApi {
+    CustomerView find(long id);
+    java.util.List<CustomerView> list(int limit);
+}
+```
+
+Register this interface with `@GenerateNativeDubboClient` as shown above. In the handler,
+use the generated helper instead of decoding and serializing the result in Java:
+
+```java
+return DubboResponses.replyAsync(
+        customerClient.listNativeJsonAsync(20),
+        DubboResponses::ok);
+```
+
+The processor generates a closed schema from the declared return type. Rust converts the
+Hessian response to JSON on a completion worker, not on the network I/O loop. The response
+stays native until HTTP delivery. A nullable schema result becomes the JSON literal `null`.
+
+The initial subset supports `String`, `int`, `long`, `boolean`, `double`, their boxed forms,
+records composed of those types, and supported lists. It does not provide a native helper
+for maps, enums, arbitrary POJOs, recursive records, or nested lists. Their regular typed API
+remains available. Collection size is bounded to 4,096 items. Schema limits are 16 KiB,
+16 levels, and 64 fields per record. Each client retains at most 64 schemas. Expanded JSON,
+including repeated Hessian references, must fit the configured response-size budget.
+
+JSON property names come from the record components. Java JSON aliases, custom serializers,
+and non-finite doubles are not supported on this forwarding path. Keep the regular typed
+API when your endpoint needs those transformations or must inspect the result in Java.
+
+#### Send Record Or List Arguments With The Native Encoder (Unreleased)
+
+Use the same generated client when the provider accepts a closed record or list:
+
+```java
+public record CustomerQuery(String segment, int limit) {}
+public interface CustomerSearchApi {
+    java.util.List<CustomerView> search(CustomerQuery query);
+}
+
+// Inside a handler with the generated client injected:
+return DubboResponses.replyAsync(
+        customerSearchClient.searchNativeJsonAsync(new CustomerQuery("active", 20)),
+        DubboResponses::ok);
+```
+
+Validate the query in Java before calling the client. Generated accessors write only the
+declared fields into a bounded binary buffer. There is no reflective field lookup or
+per-call `Object[]` on this generated path. JNI copies the live range; Rust writes Hessian,
+including record definitions, lists, nulls and UTF-16 string content. This is not zero-copy.
+The input uses the scalar/record/list subset described above. Nested lists, maps, enums,
+recursive records and arbitrary POJOs keep the ordinary typed API.
+
+The immutable Rust call plan retains the method metadata once, not on every call. It belongs
+to the client and is released with it. Each client allows up to 64 schemas and 64 request
+plans; a plan's encoded method metadata is limited to 16 KiB. Request buffers retain at most
+two 4 KiB arrays process-wide (8 KiB total). Larger arrays are discarded, and used bytes are
+cleared when returned. A request is limited to 16 MiB and 65,536 visited values; lists are
+limited to 4,096 elements. The JNI copy completes before the writer is returned to the pool.
+
+Unsupported input with a supported response schema can still use Java Hessian request
+encoding and native response conversion. That compatibility path borrows at most two request
+codecs. Its default retained buffer cap is 4 KiB per codec; large buffers are discarded.
+The synchronous compatibility encoder still returns an owned, exact-sized array. Ordinary
+typed responses still create Java values when business logic needs them.
+
+The request-buffer settings are `reactor.dubbo.hessian.request-buffer-initial-bytes`
+(default `256`) and `reactor.dubbo.hessian.request-buffer-retain-max-bytes` (default `4096`).
+These two settings apply to the Java Hessian compatibility encoder, not the generated native
+request writer's fixed pool. The second setting limits retained request-buffer capacity, not the allowed RPC size or
+the whole Hessian codec's memory. Requests larger than this threshold still work within
+the RPC limits; their buffers are discarded after use. Do not raise retention for an
+occasional large request. Measure it only when sustained request size justifies reuse.
+
+These changes require the matching Java package and rebuilt native file. ABI 7 is unchanged,
+but older ABI 7 binaries do not contain the new exports. This is an explicit API selection;
+existing callers and published packages are not changed by these source updates.
 
 BEST: use generation for stable Dubbo interfaces. It removes handwritten descriptor and retry
 boilerplate without adding runtime magic. ACCEPTABLE: use the manual API below for dynamic or unusual

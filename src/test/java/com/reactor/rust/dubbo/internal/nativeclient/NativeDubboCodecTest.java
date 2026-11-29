@@ -21,6 +21,91 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class NativeDubboCodecTest {
 
     @Test
+    void borrowedRequestsOwnTheirBuffersUntilReleaseAndExposeOnlyLiveBytes() {
+        var plan = new NativeDubboCodec.MethodPlan("example.Borrow", null, null, "read", String.class,
+                new Class<?>[]{String.class}, "Ljava/lang/String;", getClass().getClassLoader());
+        try (var first = NativeDubboCodec.encodeBorrowedRequest(plan, new Object[]{"İpek"}, 800)) {
+            byte[] saved = java.util.Arrays.copyOf(first.bytes(), first.length());
+            try (var second = NativeDubboCodec.encodeBorrowedRequest(plan, new Object[]{"Çağrı".repeat(3000)}, 800)) {
+                assertArrayEquals(saved, java.util.Arrays.copyOf(first.bytes(), first.length()));
+                org.junit.jupiter.api.Assertions.assertNotSame(first.bytes(), second.bytes());
+            }
+            assertArrayEquals(NativeDubboCodec.encodeRequest(plan, new Object[]{"İpek"}, 800), saved);
+        }
+        var closed = NativeDubboCodec.encodeBorrowedRequest(plan, new Object[]{"x"}, 800);
+        closed.close(); closed.close();
+        assertThrows(NullPointerException.class, closed::bytes);
+        assertThrows(NullPointerException.class, closed::length);
+    }
+
+    @Test
+    void attachmentKeysDistinguishNullFromLiteralNull() throws Exception {
+        for (int i = 0; i < 3; i++) {
+            assertAttachments("example.NullGroup", null, "1", 800);
+            assertAttachments("example.NullGroup", "null", "1", 800);
+            assertAttachments("example.NullVersion", "group", null, 800);
+            assertAttachments("example.NullVersion", "group", "null", 800);
+        }
+    }
+
+    @Test
+    void attachmentKeysDoNotAliasEmbeddedSeparators() throws Exception {
+        for (int i = 0; i < 3; i++) {
+            assertAttachments("example.Separators", "a\u0000b", "c", 800);
+            assertAttachments("example.Separators", "a", "b\u0000c", 800);
+        }
+    }
+
+    @Test
+    void attachmentRetentionIsBoundedAcrossDynamicTimeouts() throws Exception {
+        for (int timeout = 1; timeout <= 1024; timeout++) {
+            assertAttachments("example.DynamicTimeout", "group", "1", timeout);
+        }
+        assertEquals(64, NativeDubboCodec.retainedAttachmentCount());
+        assertAttachments("example.DynamicTimeout", "group", "1", 1);
+    }
+
+    @Test
+    void attachmentCollisionsDoNotCrossConcurrentCallers() throws Exception {
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(8)) {
+            var tasks = new java.util.ArrayList<java.util.concurrent.Callable<Void>>();
+            for (int thread = 0; thread < 8; thread++) {
+                String group = "group-" + thread;
+                tasks.add(() -> {
+                    for (int i = 0; i < 128; i++) {
+                        assertAttachments("example.ConcurrentAttachments", group, "1", 64 * i + 1);
+                    }
+                    return null;
+                });
+            }
+            for (var result : executor.invokeAll(tasks)) result.get();
+        }
+    }
+
+    private void assertAttachments(String service, String group, String version, int timeout) throws Exception {
+        var plan = new NativeDubboCodec.MethodPlan(service, group, version, "read", byte[].class,
+                new Class<?>[0], "", getClass().getClassLoader());
+        var in = new Hessian2Input(new ByteArrayInputStream(
+                NativeDubboCodec.encodeRequest(plan, new Object[0], timeout)));
+        assertEquals("2.0.2", in.readString());
+        assertEquals(service, in.readString());
+        assertEquals(version, in.readString());
+        assertEquals("read", in.readString());
+        assertEquals("", in.readString());
+        Map<?, ?> metadata = (Map<?, ?>) in.readObject(Map.class);
+        assertEquals(service, metadata.get("interface"));
+        assertEquals(service, metadata.get("path"));
+        assertEquals(group != null, metadata.containsKey("group"));
+        assertEquals(group, metadata.get("group"));
+        assertEquals(version != null, metadata.containsKey("version"));
+        assertEquals(version, metadata.get("version"));
+        assertEquals(Integer.toString(timeout), metadata.get("timeout"));
+        assertEquals("consumer", metadata.get("side"));
+        assertEquals("2.0.2", metadata.get("dubbo"));
+        assertEquals(-1, in.read());
+    }
+
+    @Test
     void responsesRemainIndependentAcrossNullLargeFailedAndTrailingMessages() throws Exception {
         var plan = responsePlan(List.class);
         byte[] firstWire = response(4, List.of(new CustomerPayload("C-1", "İpek Şahin 🌍")));
@@ -34,7 +119,14 @@ class NativeDubboCodecTest {
             assertNull(NativeDubboCodec.decodeResponse(response(5, null), plan));
         }
         byte[] trailing = java.util.Arrays.copyOf(firstWire, firstWire.length + 1);
-        NativeDubboCodec.decodeResponse(trailing, plan);
+        assertThrows(com.reactor.rust.dubbo.DubboConsumerException.class,
+                () -> NativeDubboCodec.decodeResponse(trailing, plan));
+        for (int flag : new int[]{2, 5}) {
+            byte[] empty = response(flag, null);
+            byte[] extra = java.util.Arrays.copyOf(empty, empty.length + 1);
+            assertThrows(com.reactor.rust.dubbo.DubboConsumerException.class,
+                    () -> NativeDubboCodec.decodeResponse(extra, plan));
+        }
         assertThrows(com.reactor.rust.dubbo.DubboConsumerException.class,
                 () -> NativeDubboCodec.decodeResponse(new byte[]{(byte) 0xff}, plan));
         assertThrows(com.reactor.rust.dubbo.DubboConsumerException.class,

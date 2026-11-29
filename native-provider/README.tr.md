@@ -75,15 +75,6 @@ permit bırakılır. Adaptör reflective invocation, method-handle fallback,
 discovery veya gizli iş çağrısı tekrarı kullanmaz. Consumer ile wire interface,
 group ve version tam eşleşmelidir; statik adres veya Kubernetes Service DNS kullanın.
 
-Güncel SO'yu açıkça
-`-Dreactor.dubbo.native.path=/opt/reactor/native/librust_dubbo.so` ile seçin.
-Factory, metot kaydı ve bind öncesi wire/bağlantı/response kabulü ile parser-policy
-metriklerini denetler. Bu yetenekleri eksik ABI-3 dosyası başlangıçta reddedilir;
-metrikler tek başına native dosyanın kaynak/provenance doğrulaması değildir. Platform
-artifact/classifier veya native dosyası otomatik kurulmaz. Güncel Windows DLL,
-parser-policy ve paket rebuild işi 17. maddede açıktır; eski Windows/paket dosyası
-doğrulanan Linux kaynağının kanıtı değildir.
-
 ## Şema Ve Constructor Kuralları
 
 Senkron contract; primitive/boxed scalar, `String`, `byte[]`, public enum,
@@ -91,6 +82,24 @@ public nongeneric döngüsüz record, somut `List<T>` ve `Map<String,V>` kullana
 Referans tipli değerler null olabilir. Girişte record canonical constructor
 gerçekten çağrılır; compact-constructor validation/normalization da çalışır.
 Constructor bypass yapılmaz.
+
+**Henüz yayımlanmamış kaynak değişikliği:** üretilen `char` ve `Character`
+codec'leri, karakteri tek UTF-16 birimli Hessian metni olarak taşır. Apache Hessian
+ile `'\u0130'` gibi değerler korunur. `Character` null olabilir. Okuyucu, önceki
+generator'ın ürettiği `0..65535` aralığındaki tamsayıları da kabul eder.
+Boş veya birden çok karakterli metin, bozuk kodlama ve aralık dışı tamsayı reddedilir.
+Karakter direct buffer üzerinden okunup yazılır; geçici Java String oluşturulmaz.
+Bu, tüm RPC'nin sıfır allocation ile çalıştığı anlamına gelmez.
+Processor ve uygulamayı güncel `java-rust-dubbo-runtime` ile birlikte yeniden
+derleyin. Yayımlanmış `0.8.1` runtime'da yeni karakter metotları bulunmaz.
+Yalnız tamsayı okuyan eski üretilmiş kod, yeni standart metin biçimini okuyamaz.
+Yazıcıları değiştirmeden önce bu okuyucuları güncelleyin.
+Native JNI imzaları ve ABI sürümleri değişmez.
+
+Ortak runtime, dinamik `Character` değerlerini de metin olarak yazar. Hedef tip
+`Character` değilse alıcı tek birimli String görür; Java wrapper tipi korunmaz.
+Native provider'ın desteklediği tipler değişmez. Bu düzeltme, contract'a `Object`
+veya rastgele koleksiyon tipleri desteği eklemez.
 
 | Sınır | Değer |
 | --- | ---: |
@@ -101,8 +110,22 @@ Constructor bypass yapılmaz.
 | Giriş koleksiyon öğesi | Ayarlı limit, en fazla 4096 |
 | Generated çıkış koleksiyon öğesi | 4096 |
 
+Liste uzunluğu girdide belirtilmişse generated decoder, Java listesini ayırmadan
+önce bu uzunluğu denetler. Reader limiti daha yüksek olsa bile 4096 üzeri uzunluk
+reddedilir. Uzunluk baştan belirtilmemişse öğeler geldikçe denetlenir; 4097. öğe
+reddedilir. Ayarladığınız daha düşük reader sınırları da geçerlidir.
+Hatalı liste için eski codec ile tekrar denenmez. O çağrının girdisini bırakın;
+codec sonraki geçerli isteği çözebilir.
+
 Generic servis/metot/record, overload, future/async completion, bean,
 raw/wildcard koleksiyon, dinamik `Object` ve döngülü şema desteklenmez.
+`BigDecimal`, `Instant`, `Optional<T>` ve `byte[]` dışındaki diziler de derleme
+sırasında reddedilir. Reflection ile çalışan yedek bir yol açılmaz. Bu sözleşmeleri
+mevcut tipli codec ile kullanın. Destekli bir tipe dönüştürüyorsanız hassasiyet,
+saat dilimi ve doğrulama kurallarını koruyun.
+Enum değeri null olabilir. Ancak enum nesnesinin sabit adı null veya bilinmeyen
+bir ad ise codec hatası verilir. Sonraki geçerli çağrı çözümlenebilir.
+
 Bilinmeyen/eksik/tekrar record alanı, null/tekrar map anahtarı, giriş koleksiyonu alias'ı
 ve çözülemeyen referans fail-closed reddedilir. Tamamlanan record referansları
 tip kontrolünden geçer. Writer nesne kimliğini korumaz; şema değişimini koordine
@@ -238,4 +261,5 @@ gider. Yanıt cache edilmez. Java iş kodu ve public contract değişmedi.
 Bu sıcak yük kabulüdür; cold-start, idle sonrası ilk çağrı ve bütün ürünün birleşik
 kabulü değildir. Ayrıntılı karşılaştırma ve profil ayarları
 [sample rehberindedir](../../rest-sample-dubbo-provider/docs/NATIVE_PROVIDER.tr.md).
-Windows DLL/parser-policy ve koordineli paket/dağıtım rebuild işi 17'de açıktır.
+Yeni kaynak düzeltmeleri için koordineli native/paket yayını ve ayrı performans
+doğrulaması gereklidir.

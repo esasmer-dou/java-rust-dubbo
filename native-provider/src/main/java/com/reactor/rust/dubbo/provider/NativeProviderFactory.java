@@ -109,26 +109,31 @@ public final class NativeProviderFactory {
             if (context == null) throw new RejectedExecutionException("Native codec context capacity exhausted");
             try {
                 context.output.attach(response, responseHandle);
+                if (closing.get()) throw new RejectedExecutionException("Native provider is closing");
+                if (serviceId < 1 || serviceId > services.length) throw new DubboCodecException("Unknown service id");
+                var prepared = services[serviceId - 1];
+                var binding = prepared.binding();
+                if (methodId < 1 || methodId > binding.methods.size()) throw new DubboCodecException("Unknown method id");
+                context.input.attach(request, length, options.maxCollectionItems());
+                Object[] arguments = binding.contract.readArguments(methodId, context.input);
+                if (context.input.remaining() != 0) throw new DubboCodecException("Trailing argument bytes");
+                var method = binding.methods.get(methodId - 1);
+                var permit = prepared.gate().acquireOrReject(method.name());
+                Object result;
                 try {
-                    if (closing.get()) throw new RejectedExecutionException("Native provider is closing");
-                    if (serviceId < 1 || serviceId > services.length) throw new DubboCodecException("Unknown service id");
-                    var prepared = services[serviceId - 1];
-                    var binding = prepared.binding();
-                    if (methodId < 1 || methodId > binding.methods.size()) throw new DubboCodecException("Unknown method id");
-                    context.input.attach(request, length, options.maxCollectionItems());
-                    Object[] arguments = binding.contract.readArguments(methodId, context.input);
-                    if (context.input.remaining() != 0) throw new DubboCodecException("Trailing argument bytes");
-                    Object result = prepared.invoke(binding.methods.get(methodId - 1), arguments);
-                    context.output.writeInt(result == null ? 2 : 1);
-                    if (result != null) binding.contract.writeResult(methodId, context.output, result);
-                } catch (Exception failure) {
-                    context.output.rewind(0);
-                    context.output.writeInt(0);
-                    context.output.writeRemoteThrowable(failure);
-                } catch (Throwable failure) {
-                    if (failure instanceof Error fatal) throw fatal;
-                    context.output.rewind(0); context.output.writeInt(0); context.output.writeRemoteThrowable(failure);
+                    try {
+                        result = prepared.invokeBusiness(method, arguments);
+                    } catch (Throwable failure) {
+                        if (failure instanceof Error fatal) throw fatal;
+                        context.output.writeInt(0);
+                        context.output.writeRemoteThrowable(failure);
+                        return context.output.position();
+                    }
+                } finally {
+                    prepared.gate().release(permit);
                 }
+                context.output.writeInt(result == null ? 2 : 1);
+                if (result != null) binding.contract.writeResult(methodId, context.output, result);
                 return context.output.position();
             } finally {
                 context.input.detach(); context.output.detach();

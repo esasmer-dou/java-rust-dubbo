@@ -67,7 +67,7 @@ public final class NativeRpcProbe {
 
             int before = CALLS.get();
             var bad = NativeWire.call(port, commandContract, "createCustomer", new byte[]{'B', 0x7f, (byte)0xff}, new Object[0]);
-            check(bad.status() != 20 || bad.flag() == 0, "malformed binary rejected");
+            check(bad.status() != 20, "malformed binary is an infrastructure error, not a business exception");
             check(CALLS.get() == before, "malformed did not invoke");
             success(NativeWire.call(port, commandContract, "createCustomer", json));
             check(NativeWire.call(port, commandContract, "patchCustomerStatusTyped", 42L, "FAIL", "r3").flag() == 0, "business error encoded");
@@ -80,13 +80,13 @@ public final class NativeRpcProbe {
                 check(ENTERED.await(3, TimeUnit.SECONDS), "blocked method entered");
                 before = DECORATED.get();
                 var rejected = NativeWire.call(port, commandContract, "patchCustomerStatusTyped", 42L, "ACTIVE", "r6");
-                check(rejected.flag() == 0, "method cap rejected");
+                check(rejected.status() != 20, "method cap is an infrastructure rejection");
                 check(DECORATED.get() == before, "cap runs before decorator/business");
                 success(NativeWire.call(port, commandContract, "createCustomer", json));
                 var second = threads.submit(() -> NativeWire.call(port, commandContract, "createCustomer", new byte[]{(byte)0xff}));
                 check(SECOND_ENTERED.await(3, TimeUnit.SECONDS), "second service permit entered");
                 before = DECORATED.get();
-                check(NativeWire.call(port, commandContract, "deleteCustomer", 42L, json).flag() == 0, "service cap rejected");
+                check(NativeWire.call(port, commandContract, "deleteCustomer", 42L, json).status() != 20, "service cap is an infrastructure rejection");
                 check(DECORATED.get() == before, "service cap before decorator/business");
                 // Different service remains independent while one command permit is held.
                 success(NativeWire.call(port, catalogContract, "getNestedCatalogJson"));
