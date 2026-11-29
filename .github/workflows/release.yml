@@ -77,7 +77,9 @@ jobs:
           mvn -B -ntp -f rust-java-rest-dependency/platform/jdbc/pom.xml -DskipTests install
 
       - name: Test
-        run: mvn -B test
+        # Same JVM option as the POM's surefire argLine, also for tags cut before that POM change:
+        # HotSpot must clear Hessian's soft-referenced class-loader caches at GC for the unloading test.
+        run: mvn -B test "-DargLine=-XX:SoftRefLRUPolicyMSPerMB=0"
 
       - name: Verify release version
         shell: bash
