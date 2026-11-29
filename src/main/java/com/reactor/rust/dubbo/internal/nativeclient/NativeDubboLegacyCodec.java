@@ -21,7 +21,7 @@ public final class NativeDubboLegacyCodec {
             String parameterTypesDesc,
             ClassLoader codecClassLoader
     ) {
-        return new NativeDubboCodec.MethodPlan(
+        var plan = new NativeDubboCodec.MethodPlan(
                 serviceName,
                 group,
                 version,
@@ -31,13 +31,30 @@ public final class NativeDubboLegacyCodec {
                 parameterTypesDesc,
                 codecClassLoader
         );
+        return new ScopedPlan(plan, NativeDubboCodec.serializerFactory(plan));
     }
 
     public static byte[] encodeRequest(Object plan, Object[] args, int timeoutMs) {
-        return NativeDubboCodec.encodeRequest((NativeDubboCodec.MethodPlan) plan, args, timeoutMs);
+        try (var request = borrowRequest(plan, args, timeoutMs)) {
+            return java.util.Arrays.copyOf(request.bytes(), request.length());
+        }
+    }
+
+    public static NativeDubboCodec.EncodedRequest borrowRequest(Object plan, Object[] args, int timeoutMs) {
+        if (plan instanceof ScopedPlan scoped) {
+            return NativeDubboCodec.encodeBorrowedRequest(scoped.method, args, timeoutMs, scoped.factory);
+        }
+        return NativeDubboCodec.encodeBorrowedRequest((NativeDubboCodec.MethodPlan) plan, args, timeoutMs);
     }
 
     public static <R> R decodeResponse(byte[] body, Object plan) {
+        if (plan instanceof ScopedPlan scoped) {
+            return NativeDubboCodec.decodeResponse(body, scoped.method, scoped.factory);
+        }
         return NativeDubboCodec.decodeResponse(body, (NativeDubboCodec.MethodPlan) plan);
     }
+
+    // A live call plan, not a process cache, owns serializer metadata. No hot-path map lookup.
+    private record ScopedPlan(NativeDubboCodec.MethodPlan method,
+            com.alibaba.com.caucho.hessian.io.SerializerFactory factory) {}
 }

@@ -19,3 +19,9 @@ replay_pid*
 /docs/PROJECT_MEMORY.md
 /docs/MEMORY.md
 /docs/HANDOFF.md
+
+# Local workspace output and maintainer-only tools
+/.tmp/
+/artifacts/
+/benchmarks/
+/scripts/

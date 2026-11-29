@@ -11,6 +11,19 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class PendingNativeDubboInvocationsTest {
 
+    @Test
+    void pendingCallIsTheUserFutureWithoutAnExtraWrapper() {
+        var pending = new PendingNativeDubboInvocations();
+        var bytes = pending.begin(1);
+        var response = pending.beginNativeResponse(1);
+        org.junit.jupiter.api.Assertions.assertSame(bytes, bytes.future());
+        org.junit.jupiter.api.Assertions.assertSame(response, response.future());
+        pending.closeClient(1, new IllegalStateException("closed"));
+        org.junit.jupiter.api.Assertions.assertTrue(bytes.isCompletedExceptionally());
+        org.junit.jupiter.api.Assertions.assertTrue(response.isCompletedExceptionally());
+        assertEquals(0, pending.size());
+    }
+
     @Test void nativeResponseOwnershipIsRejectedAfterCancellationExpiryAndClientClose() {
         var pending = new PendingNativeDubboInvocations();
         var cancelled = pending.beginNativeResponse(1);
@@ -32,6 +45,8 @@ class PendingNativeDubboInvocationsTest {
     @Test
     void oneGuardCoversManyCallsAndNeverExpiresBeforeDeadline() {
         var pending = new PendingNativeDubboInvocations();
+        pending.openClient(7);
+        pending.primeGuard();
         var calls = new java.util.ArrayList<PendingNativeDubboInvocations.PendingCall>();
         long before = System.nanoTime();
         for (int i = 0; i < 128; i++) {
@@ -48,6 +63,50 @@ class PendingNativeDubboInvocationsTest {
             ExecutionException error = assertThrows(ExecutionException.class, () -> call.future().get());
             assertInstanceOf(java.util.concurrent.TimeoutException.class, error.getCause());
         }
+        pending.closeClient(7, new DubboConsumerException("closed"));
+    }
+
+    @Test
+    void guardStartsWithOpenClientAndStopsAfterLastClose() throws Exception {
+        var pending = new PendingNativeDubboInvocations();
+        pending.primeGuard();
+        assertEquals(0, pending.guardTasksForTest());
+        pending.openClient(1);
+        pending.openClient(1);
+        pending.openClient(2);
+        assertEquals(1, pending.guardTasksForTest());
+        pending.closeClient(1, new DubboConsumerException("closed"));
+        var call = pending.begin(2);
+        call.cancel(false);
+        await(() -> pending.size() == 0);
+        pending.closeClient(2, new DubboConsumerException("closed"));
+        await(() -> !pending.guardActiveForTest());
+        long tasks = pending.guardTasksForTest();
+        Thread.sleep(100);
+        assertEquals(tasks, pending.guardTasksForTest());
+        pending.openClient(3);
+        assertEquals(tasks + 1, pending.guardTasksForTest());
+        pending.closeClient(3, new DubboConsumerException("closed"));
+    }
+
+    @Test
+    void defaultAsyncClientCollectsLostCallbackWithoutConfigurationOrSubmissionScheduling() throws Exception {
+        var pending = new PendingNativeDubboInvocations();
+        pending.openClient(1);
+        assertEquals(1, pending.guardTasksForTest());
+        var call = pending.begin(1);
+        pending.accepted(call, 1);
+        await(call::isDone);
+        ExecutionException error = assertThrows(ExecutionException.class, call::get);
+        assertInstanceOf(java.util.concurrent.TimeoutException.class, error.getCause());
+        assertEquals(0, pending.size());
+        pending.closeClient(1, new DubboConsumerException("closed"));
+    }
+
+    private static void await(java.util.function.BooleanSupplier condition) throws Exception {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+        while (!condition.getAsBoolean() && System.nanoTime() < deadline) Thread.sleep(5);
+        org.junit.jupiter.api.Assertions.assertTrue(condition.getAsBoolean());
     }
 
     @Test
@@ -69,6 +128,29 @@ class PendingNativeDubboInvocationsTest {
         var call = pending.begin(1);
         pending.complete(call.callbackId(), new byte[]{9}, null);
         pending.accepted(call, 1000);
+        assertEquals(0, pending.size());
+        assertEquals(0, pending.guardTasksForTest());
+    }
+
+    @Test
+    void nativeCompletionBeforeAcceptanceNeedsNoGuardTask() {
+        var pending = new PendingNativeDubboInvocations();
+        var call = pending.beginNativeResponse(1);
+        pending.completeNativeResponse(call.callbackId(), 9, 200, "application/json", "", null);
+        pending.accepted(call, 1000);
+        assertEquals(0, pending.size());
+        assertEquals(0, pending.guardTasksForTest());
+    }
+
+    @Test
+    void cancellationBeforeAcceptanceIsRemovedWithoutStartingGuard() {
+        var pending = new PendingNativeDubboInvocations();
+        var bytes = pending.begin(1);
+        var response = pending.beginNativeResponse(1);
+        bytes.cancel(false);
+        response.cancel(false);
+        pending.accepted(bytes, 1000);
+        pending.accepted(response, 1000);
         assertEquals(0, pending.size());
         assertEquals(0, pending.guardTasksForTest());
     }

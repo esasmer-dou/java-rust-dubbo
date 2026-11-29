@@ -81,8 +81,9 @@ The factory checks wire/connection/response admission and parser-policy gauges
 before method registration and bind. An ABI-3 library missing those capabilities
 fails startup; the gauges alone do not attest a native build's provenance.
 No platform artifact/classifier or native file is installed automatically.
-Current Windows DLL/parser-policy and package rebuild remain item 17; an old
-Windows or packaged library is not evidence for the verified Linux source.
+The current parser-policy and collection-allocation fixes are source changes,
+not published package updates. Linux functional tests do not replace a coordinated
+Windows/GLIBC-compatible native rebuild, package verification or performance gate.
 
 ## Supported Schema And Constructors
 
@@ -91,6 +92,24 @@ Supported synchronous contracts use primitives/boxed scalars, `String`,
 and `Map<String,V>`. Reference-valued data can be null. Record input decoding
 calls the canonical constructor, including compact-constructor validation and
 normalization; this is not constructor bypass.
+
+**Source change, not yet released:** generated `char` and `Character` codecs use
+a one-UTF-16-unit Hessian string. This preserves values such as `'\u0130'` with
+Apache Hessian peers. Nullable `Character` remains nullable. The reader also
+accepts the earlier generated integer representation within `0..65535`.
+Empty/multiple-character strings, invalid encodings and out-of-range integers
+are rejected. The character path reads/writes the direct buffer without creating
+a temporary Java String. This is not a zero-allocation claim for the whole RPC.
+Rebuild the processor and application with the matching updated
+`java-rust-dubbo-runtime`; the published `0.8.1` runtime does not provide the new
+character methods. An old integer-only generated reader cannot read the new
+standard string representation. Update those readers before switching writers.
+Native JNI signatures and ABI versions are unchanged.
+
+The shared runtime also writes dynamic `Character` values as strings. A receiver
+without a declared `Character` target sees a single-unit String, not a preserved
+Java wrapper. The native provider's supported typed contract remains unchanged;
+this does not add `Object` or arbitrary collection types to that contract.
 
 | Bound | Limit |
 | --- | ---: |
@@ -101,9 +120,23 @@ normalization; this is not constructor bypass.
 | Input collection items | Configured limit, at most 4096 |
 | Generated output collection items | 4096 |
 
+For list input, the generated decoder checks a declared length before allocating
+the Java list. A length above 4096 is rejected even if the reader was configured
+with a larger limit. Lists without a declared length are checked as items arrive;
+the 4097th item is rejected. Lower configured reader limits still apply.
+An invalid list does not trigger a legacy-codec retry. Discard that call's input;
+the codec can decode the next valid request.
+
 Generic services/methods/records, overloads, futures/async completion, arbitrary
 beans, raw/wildcard collections, dynamic `Object` and cyclic schemas are not
-supported. Unknown/missing/duplicate record fields, null/duplicate map keys,
+supported. `BigDecimal`, `Instant`, `Optional<T>` and arrays other than `byte[]`
+are also rejected at compile time; no reflective fallback is installed. Keep
+these contracts on the existing typed codec, or explicitly model an equivalent
+supported value without changing precision, time-zone or validation rules.
+An enum value may be null, but an enum object with a null or unknown constant
+name is a codec error. The next valid call remains decodable.
+
+Unknown/missing/duplicate record fields, null/duplicate map keys,
 input collection aliases and unresolved references fail closed. Completed record
 references are type-checked. Writers emit values, not preserved object identity;
 coordinate schema evolution. This is not a general Jackson serializer.

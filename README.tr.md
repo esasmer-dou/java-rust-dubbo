@@ -8,7 +8,6 @@ Sınırlı Tokio I/O havuzu ile Java tamamlama havuzu ayrıldı. Sabit bütçe i
 
 [Kullanım rehberi](docs/functional-operations.tr.md) · [Sürüm notları](docs/RELEASE_NOTES_v0.9.2.tr.md)
 
-
 Yeni kullanım rehberi: [Açık ve sınırlı işlemler](docs/functional-operations.tr.md).
 
 ### Completion Kuyruğu Sahipliği (0.9.2)
@@ -50,12 +49,16 @@ Tokio client hazır dönmeden completion thread'leri JVM'e bağlanır. Thread
 başlangıcı ve iki sabit JSON metadata String'i ilk RPC'ye bırakılmaz. Bunun için
 provider'a deneme amaçlı bir iş çağrısı yapılmaz.
 
-Gerçek RPC deadline'ını yine Rust uygular. Java tarafındaki kayıp callback
+Henüz yayımlanmayan kaynak değişikliği: Gerçek RPC deadline'ını yine Rust uygular. Java tarafındaki kayıp callback
 koruması, her çağrı için ayrı timer ve temizleme callback'i oluşturmaz. Bekleyen
 çağrılar ortak bir denetimle izlenir. JDK'nın gecikmeli tamamlama olanağı kullanılır;
 yeni Java executor'ı açılmaz. Mevcut bir saniyelik ek koruma süresi korunur.
 Kontrol aralığı en fazla 50 ms ek hassasiyet farkı oluşturur. Gerçek RPC timeout'u
-artırılmaz. Bekleyen çağrı kalmayınca denetim durur.
+artırılmaz. Son istemci kapatılıp bekleyen çağrılar temizlendiğinde denetim durur.
+Uygulama kapanırken consumer'ı kapatın. Açık fakat boşta olan consumer, ortak hafif
+denetimi sürdürür; saniyede yaklaşık 20 kontrol yapılır. Her RPC için yeni
+zamanlayıcı oluşturulmaz. Bu kaynak değişikliği bütün RPS/p99/tepe RSS
+karşılaştırmalarını henüz geçmedi; yayımlanmış paketin bir özelliği değildir.
 
 Kuyrukta yer, RPC gönderilmeden ayrılır. Sonuç kuyruktan alınınca bu yer bırakılır.
 Yanıt belleği izni ise Java devam işi bitene kadar korunur. Yanıt
@@ -68,13 +71,15 @@ ve native dosyalarını kullanın. Dubbo ABI 7 ve servis annotation'ları deği�
 Henüz yayımlanmamış deneysel provider çalışması
 [açık seçimli ortak motor adaptöründe](native-provider/README.tr.md)
 ([English](native-provider/README.md)) ayrıdır. Varsayılan provider değildir;
-yayımlanmış native motoru kullanır, `rust-spring` içinde acceptor uygulamaz.
-Güncel private DLL/SO derlemeleri bağlantı, response ve wire-byte kabul sınırlarını
-içerir. Phase 6 production kabul edilmedi: ortak parser güvenliği, daha sıkı tamamen
-lock-free ölçütü ve bütün kabul matrisi açıktır. Mevcut native response kayıt tablosu
-blocking mutex kullanmaya devam eder. RSS veya performans kabulü iddiası yoktur.
-Yeni parser politikası test edilmemiş kaynak değişikliğidir; son doğrulanmış
-DLL/SO içinde yoktur. Yeni factory bu yetenek metriklerini arar ve eski dosyaları reddeder.
+ortak JNI native motorunu kullanır, `rust-spring` içinde acceptor uygulamaz.
+Güncel kaynak; bağlantı, yanıt, taşınan bayt ve parser işi için sınır uygular.
+Linux işlev testleri generated codec'leri ve gerçek blocking/Tokio-demux consumer
+çağrılarını kapsar. Bu kontroller, bütün platformların kabulü veya RSS/RPS
+iyileşmesinin kanıtı değildir.
+Parser politikası ve koleksiyon belleği düzeltmeleri yayımlanmış paketlerde yoktur.
+Java ve native dosyaları birlikte yayımlanmalıdır; yalnız native dosyasını
+değiştirmeyin. Factory gerekli kabul sınırlarını ve parser metriklerini denetler.
+Bu yetenekleri sunmayan eski dosyaları başlangıçta reddeder.
 
 [![Sürüm](https://img.shields.io/badge/sürüm-0.9.2-blue.svg)](https://github.com/esasmer-dou/java-rust-dubbo/releases/tag/v0.9.2)
 [![REST çizgisi](https://img.shields.io/badge/rust--java--rest-4.8.2-green.svg)](https://github.com/esasmer-dou/rust-java-rest/releases/tag/v4.8.2)
@@ -303,8 +308,9 @@ final class CatalogClientDefinition {
 ```
 
 Annotation processor, `CatalogClient.create(client, support)` metodunu ve Dubbo interface'indeki her
-metot için doğrudan bir async metot üretir. `byte[]` dönüş tipi için ayrıca `...NativeJsonAsync()`
-metodu oluşur. Bu yol response body'yi Rust native memory içinde tutabilir. Metot descriptor'ları,
+metot için doğrudan bir async metot üretir. Desteklenen `byte[]` imzaları için ayrıca
+`...NativeJsonAsync()` metodu oluşur. Aşağıdaki imza tablosuna bakın. Bu yol yanıt gövdesini
+Rust belleğinde tutabilir. Metot descriptor'ları,
 dönüş tipleri, group, version, retry politikası ve metrics erişimi build sırasında sabitlenir. Üretilen
 wrapper dinamik proxy yolunu kullanmaz. `NativeDubboConsumerClient`, Java interface'indeki `Method`
 nesnelerini client oluşturulurken bir kez çözer. Request sırasında proxy dispatch, metot adına göre
@@ -436,7 +442,17 @@ public interface CustomerCommandApi {
 }
 ```
 
-Bu imzalarda request encode Rust tarafındaki küçük Hessian subset ile yapılır, provider'ın JSON response'u da Java heap'e `byte[]` olarak alınmadan native HTTP body handle olarak taşınır. Typed record/list metotları sadece consumer gerçekten domain alanlarını okuyacaksa kullanın.
+Bu imzaları `invokeNativeJsonResponseAsync(byte[])` veya
+`invokeNativeJsonResponseAsync(long, byte[])` ile çağırdığınızda argümanları Rust
+kodlar. Yanıt gövdesi native bellekte kalır. Normal `invokeAsync(...)` çağrıları bu
+argümanlar için mevcut Java codec yolunu kullanmaya devam eder. Consumer alanları
+okuyacaksa tipli record veya list metotlarını kullanın.
+
+**Henüz yayımlanmayan düzeltme: null ve boş binary argüman.** Native argüman yolu
+artık `null` ile `new byte[0]` ayrımını korur. Provider ilk değeri Hessian null,
+ikincisini boş binary olarak alır. Bu kural yukarıdaki iki imza ve yeniden
+kullanılan istek şablonları için geçerlidir. Java doğrulaması ve eksik veriye
+provider'ın vereceği yanıt uygulamanızın sorumluluğunda kalır.
 
 REST JSON pass-through için mümkünse yeni native HTTP response handle yolunu tercih edin:
 
@@ -552,9 +568,134 @@ final class NativeStaticClients {}
 bir Maven profile'ıyla birlikte kullanın. Runtime property tek bir genel artifact için yararlıdır.
 Ancak kullanılmayan sınıfları o artifact'ten çıkaramaz.
 
-Üretilen sınıfta `nestedCatalogJsonAsync()` gibi doğrudan metotlar bulunur. Dönüş tipi `byte[]` ise
+Üretilen sınıfta `nestedCatalogJsonAsync()` gibi doğrudan metotlar bulunur. Desteklenen imzalarda
 `nestedCatalogJsonNativeJsonAsync()` metodu da oluşur. Bu metot `NativeResponseHandle` döner. REST
 endpoint yalnızca provider JSON'unu iletiyorsa body Java heap üzerinde `byte[]` olarak oluşmaz.
+
+| Dubbo metot imzası | Üretilen async API |
+| --- | --- |
+| `byte[] read()` | `readAsync()` ve `readNativeJsonAsync()` |
+| `byte[] read(byte[] request)` | İki API de oluşur; istek Rust'ta kodlanır |
+| `byte[] update(long id, byte[] request)` | İki API de oluşur; istek Rust'ta kodlanır |
+| `byte[] find(int id)` | İki API de oluşur; `int` Rust'ta kodlanır (henüz yayımlanmadı) |
+| `byte[] find(long id)` | İki API de oluşur; `long` Rust'ta kodlanır (henüz yayımlanmadı) |
+| `byte[] filter(boolean enabled)` | İki API de oluşur; boolean Rust'ta kodlanır (henüz yayımlanmadı) |
+| Desteklenen record veya `List<Record>` dönüşü | İki API de oluşur; native yardımcı Hessian yanıtını Rust'ta JSON'a çevirir (henüz yayımlanmadı) |
+| Desteklenen record/liste parametreleri; JSON `byte[]` veya desteklenen tipli dönüş | İki API de oluşur; generated erişim kodu parametreleri paketler, Rust Hessian kodlar (henüz yayımlanmadı) |
+| Diğer dönüş tipleri | Normal `...Async()`; Java Hessian codec kullanılır |
+
+Primitive hızlı yol, metotta tanımlanan tam `int`, `long` veya `boolean` imzasını kullanır.
+`int`, `long` yerine geçirilmez. `short` başka bir tipe dönüştürülmez. Kutulanmış `Long`,
+primitive overload yerine aşağıda anlatılan generated şema yolunu kullanır.
+Normal tipli API kullanılmaya devam eder.
+`byte[]` dönen metotta native yardımcıyı, provider zaten JSON içerikli veri döndürüyorsa kullanın.
+Generator rastgele ikili veriyi JSON'a dönüştürmez. Aşağıdaki record yolu ise üretilen şemayı
+kullanır. Bu seçim her istekte değil, derleme sırasında yapılır.
+
+Tek primitive parametre alan üç yeni yardımcı henüz yayımlanmadı. Yeni Java paketi ile yeniden
+üretilmiş native dosya birlikte kullanılmalıdır. Eski Dubbo ABI 7 dosyası, yeni JNI export'unu
+içermez. Yeni generated client ile eski native dosyayı birleştirmeyin.
+
+Provider sözleşmeniz `byte[] customerJson(long id)` ise JSON'u Java DTO'suna çevirmeden iletin:
+
+```java
+import com.reactor.rust.dubbo.http.DubboResponses;
+
+// Generated CustomerClient'ın enjekte edildiği handler içinde:
+return DubboResponses.replyAsync(
+        customerClient.customerJsonNativeJsonAsync(customerId),
+        DubboResponses::ok);
+```
+
+HTTP yanıtını iletirken `replyAsync` kullanın. HTTP yanıtı iptal edilirse geç gelen native body
+serbest bırakılır. Handle'ı kendiniz tüketiyorsanız tüm çıkış yollarında kapatın veya bırakın.
+Mevcut native JSON sözleşmesi, provider'ın null sonucunu boş body olarak taşır. JSON `null`
+metni üretmez. Java business logic dönen alanlarla işlem yapacaksa normal tipli API'yi seçin.
+İletme yardımcısı bu iş mantığını Rust'a taşımaz.
+
+#### Record Veya Listeyi Java Yanıt Ağacı Oluşturmadan İletme (Henüz Yayımlanmadı)
+
+REST endpoint, provider sonucunu yalnızca JSON olarak iletecekse bu yolu seçin:
+
+```java
+public record CustomerView(long id, String name, boolean active) {}
+
+public interface CustomerProviderApi {
+    CustomerView find(long id);
+    java.util.List<CustomerView> list(int limit);
+}
+```
+
+Interface'i yukarıdaki gibi `@GenerateNativeDubboClient` ile tanımlayın. Handler içinde sonucu
+Java'da açıp tekrar JSON'a çevirmek yerine üretilen yardımcıyı çağırın:
+
+```java
+return DubboResponses.replyAsync(
+        customerClient.listNativeJsonAsync(20),
+        DubboResponses::ok);
+```
+
+Processor, dönüş tipinden kapalı bir şema üretir. Rust, Hessian yanıtını ağ I/O döngüsünde değil,
+completion worker üzerinde JSON'a çevirir. Yanıt HTTP teslimine kadar native bellekte kalır.
+Şemalı yolda null sonuç, JSON `null` metni olarak gönderilir.
+
+İlk kapsam `String`, `int`, `long`, `boolean`, `double`, bunların kutulanmış tipleri, bu alanlardan
+oluşan record'lar ve desteklenen listelerdir. Map, enum, genel POJO, kendine dönen record ve iç içe
+liste için native yardımcı üretilmez. Normal tipli API kullanılabilir. Liste en fazla 4.096 eleman
+içerir. Şema sınırları 16 KiB, 16 seviye ve record başına 64 alandır. İstemci en fazla 64 şema tutar.
+Tekrarlanan Hessian referansları dahil üretilen JSON, yapılandırılmış yanıt boyutu sınırına uymalıdır.
+
+JSON alan adları, record bileşenlerinin adlarından gelir. Bu iletme yolu Java'ya özel JSON alan
+adlarını, özel serializer kurallarını veya sonlu olmayan double değerlerini desteklemez.
+Endpoint bu dönüşümlere ihtiyaç duyuyorsa veya sonucu Java'da inceleyecekse normal tipli API'yi seçin.
+
+#### Record Veya Liste Parametrelerini Native Encoder İle Gönderme (Henüz Yayımlanmadı)
+
+Provider kapalı bir record veya liste alıyorsa aynı generated client kullanılabilir:
+
+```java
+public record CustomerQuery(String segment, int limit) {}
+public interface CustomerSearchApi {
+    java.util.List<CustomerView> search(CustomerQuery query);
+}
+
+// Generated client'ın enjekte edildiği handler içinde:
+return DubboResponses.replyAsync(
+        customerSearchClient.searchNativeJsonAsync(new CustomerQuery("active", 20)),
+        DubboResponses::ok);
+```
+
+Sorguyu istemci çağrısından önce Java'da doğrulayın. Üretilen erişim kodu yalnız tanımlı alanları
+sınırlı bir ikili tampona yazar. Bu yolda reflection ile alan aranmaz. Her çağrıda `Object[]`
+oluşturulmaz. JNI dolu bölümü kopyalar. Record tanımlarını, listeleri, null değerleri ve UTF-16
+metin içeriğini Hessian biçimine Rust çevirir. Bu, sıfır kopyalı bir istek değildir.
+Yukarıdaki scalar/record/liste kapsamı geçerlidir. İç içe liste, map, enum, kendine dönen
+record ve genel POJO için normal tipli API kullanılır.
+
+Değişmeyen metot bilgileri her çağrıda değil, Rust'taki çağrı planında bir kez tutulur. Plan
+istemciye aittir. İstemci kapatılınca bırakılır. İstemci başına en fazla 64 şema ve 64 istek
+planı tutulur. Bir planın kodlanmış metot bilgisi en fazla 16 KiB olabilir. İstek tamponu havuzu
+süreç genelinde en fazla iki adet 4 KiB dizi tutar; toplam sınır 8 KiB'dir. Daha büyük diziler
+tutulmaz. Kullanılan bölüm havuza dönerken temizlenir. İstek sınırı 16 MiB ve 65.536 ziyaret
+edilen değerdir. Liste en fazla 4.096 eleman içerir. Writer havuza dönmeden JNI kopyası tamamlanır.
+
+Girdi native kapsama uymuyor, dönüş şeması uyuyorsa Java Hessian istek kodlaması ve Rust yanıt
+dönüşümü birlikte kullanılabilir. Bu uyumluluk yolu en fazla iki istek codec'i ödünç tutar.
+Varsayılan kalıcı tampon sınırı codec başına 4 KiB'dir. Büyük tamponlar tutulmaz. Senkron
+uyumluluk encoder'ı tam boyutlu, kendisine ait diziyi döndürür. Business logic ihtiyaç
+duyduğunda normal tipli yanıtta Java nesneleri oluşturulmaya devam eder.
+
+İstek tamponu ayarları `reactor.dubbo.hessian.request-buffer-initial-bytes` (varsayılan `256`)
+ve `reactor.dubbo.hessian.request-buffer-retain-max-bytes` (varsayılan `4096`) key'leridir.
+Bu iki ayar Java Hessian uyumluluk encoder'ı içindir. Generated native istek writer'ının
+sabit havuzunu değiştirmez. İkinci ayar, tutulan istek tamponunun kapasitesini sınırlar. RPC boyutunu veya Hessian
+codec'inin bütün belleğini sınırlamaz. Daha büyük istekler RPC sınırları içinde çalışır;
+işlem bitince tamponları tutulmaz. Ara sıra büyük istek gelmesi için bu değeri artırmayın.
+Yalnız sürekli büyük isteklerde yeniden kullanım ihtiyacını ölçerek değiştirin.
+
+Yeni Java paketi ve yeniden derlenmiş native dosya birlikte kullanılmalıdır. ABI 7 değişmedi;
+ancak eski ABI 7 dosyalarında yeni export'lar yoktur. Bu yol açıkça seçilir. Mevcut çağrılar ve
+yayımlanmış paketler bu kaynak değişiklikleriyle kendiliğinden değişmez.
 
 BEST: Sabit Dubbo interface'leri için generated client kullanın. El yazımı descriptor ve retry kodunu
 azaltır; runtime magic eklemez. ACCEPTABLE: Dinamik veya özel embedded entegrasyonlarda aşağıdaki

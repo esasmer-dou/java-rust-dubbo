@@ -38,8 +38,12 @@ public final class NativeProviderBinding<T> {
                        ProviderConcurrencyGate gate) {
         Object invoke(NativeServiceContract.Method method, Object[] arguments) throws Throwable {
             var permit = gate.acquireOrReject(method.name());
-            try { return dispatcher.invoke(binding.implementation, method.name(), method.dispatchTypes(), arguments); }
+            try { return invokeBusiness(method, arguments); }
             finally { gate.release(permit); }
+        }
+
+        Object invokeBusiness(NativeServiceContract.Method method, Object[] arguments) throws Throwable {
+            return dispatcher.invoke(binding.implementation, method.name(), method.dispatchTypes(), arguments);
         }
     }
 }

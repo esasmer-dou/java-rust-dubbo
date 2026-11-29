@@ -166,7 +166,7 @@ public final class NativeProviderProcessor extends AbstractProcessor {
                 case "double" -> "in.readDouble()"; case "float" -> "(float)in.readDouble()";
                 case "byte" -> "(byte)NativeProviderCodec.checkedInt(in.readInt(),-128,127)";
                 case "short" -> "(short)NativeProviderCodec.checkedInt(in.readInt(),-32768,32767)";
-                case "char" -> "(char)NativeProviderCodec.checkedInt(in.readInt(),0,65535)";
+                case "char" -> "in.readChar()";
                 case "java.lang.String" -> "in.readString()"; case "byte[]" -> "in.readBinary()";
                 default -> "read"+ids.get(t.toString())+"(in)";
             };
@@ -176,7 +176,8 @@ public final class NativeProviderProcessor extends AbstractProcessor {
             String scalar=scalar(t);
             String op=switch(scalar) {
                 case "boolean" -> "out.writeBoolean("+value+");";
-                case "byte","short","char","int" -> "out.writeInt("+value+");";
+                case "byte","short","int" -> "out.writeInt("+value+");";
+                case "char" -> "out.writeChar("+value+");";
                 case "long" -> "out.writeLong("+value+");";
                 case "float","double" -> "NativeProviderCodec.writeDouble(out,"+value+");";
                 case "java.lang.String" -> "out.writeString("+value+");"; case "byte[]" -> "out.writeBinary("+value+");";
@@ -209,7 +210,7 @@ public final class NativeProviderProcessor extends AbstractProcessor {
             TypeMirror value=t.getTypeArguments().get(list?0:1);
             line(s,"private static "+t+" read"+id+"(Hessian2Input in) { if(in.readNull())return null;if(in.isReference())throw new DubboCodecException(\"Collection aliases are unsupported\");int ref=in.referenceCount();");
             if(list) {
-                line(s,"int size=in.readListStart(); java.util.ArrayList<"+value+"> values=new java.util.ArrayList<>(Math.max(size,0));int count=0;while(in.hasMoreListEntries(size,count)){NativeProviderCodec.collectionSize(++count,4096);values.add("+read(value)+");}in.readListEnd(size);return in.completeReference(ref,values);}");
+                line(s,"int size=in.readListStart();if(size>=0)NativeProviderCodec.collectionSize(size,4096);java.util.ArrayList<"+value+"> values=new java.util.ArrayList<>(Math.max(size,0));int count=0;while(in.hasMoreListEntries(size,count)){NativeProviderCodec.collectionSize(++count,4096);values.add("+read(value)+");}in.readListEnd(size);return in.completeReference(ref,values);}");
                 line(s,"private static void write"+id+"(Hessian2Output out,"+t+" values){if(values==null){out.writeNull();return;}int size=values.size();NativeProviderCodec.collectionSize(size,4096);out.writeListStart(size);for(int i=0;i<size;i++){"+write(value,"values.get(i)")+"}}");
             } else {
                 line(s,"in.readMapStart();java.util.Map<String,"+value+"> values=new java.util.LinkedHashMap<>();int count=0;while(in.hasMoreMapEntries()){NativeProviderCodec.collectionSize(++count,4096);String k=in.readString();if(k==null||values.containsKey(k))throw new DubboCodecException(\"Invalid map key\");values.put(k,"+read(value)+");}in.readMapEnd();return in.completeReference(ref,values);}");
@@ -219,6 +220,7 @@ public final class NativeProviderProcessor extends AbstractProcessor {
         private void emitEnum(StringBuilder s,TypeElement e,int id) {
             String type=e.getQualifiedName().toString();
             line(s,"private static "+type+" read"+id+"(Hessian2Input in){if(in.readNull())return null;if(in.isReference())return ("+type+")in.readReference();int ref=in.referenceCount();in.expectObject("+quote(binary(e))+",new String[]{\"name\"});"+type+" value=switch(in.readString()){");
+            line(s,"case null -> throw new DubboCodecException(\"Null enum constant\");");
             for(var f:e.getEnclosedElements())if(f.getKind()==ElementKind.ENUM_CONSTANT)line(s,"case "+quote(f.getSimpleName().toString())+" -> "+type+"."+f.getSimpleName()+";");
             line(s,"default -> throw new DubboCodecException(\"Unknown enum constant\");};return in.completeReference(ref,value);}");
             line(s,"private static void write"+id+"(Hessian2Output out,"+type+" value){if(value==null){out.writeNull();return;}out.writeObjectStart("+quote(binary(e))+",new String[]{\"name\"});out.writeString(value.name());}");

@@ -36,6 +36,10 @@ public final class NativeDubboMethodInvoker<R> {
     private volatile Object legacyPlan;
     private volatile byte[] precomputedNoArgRequestBody;
     private volatile LegacyDecodeExecutor ownedLegacyDecodeExecutor;
+    private volatile CompiledSchema nativeJsonSchema;
+    private volatile CompiledRequestPlan nativeRequestPlan;
+    private record CompiledSchema(String text, int id) {}
+    private record CompiledRequestPlan(String input, String output, int id) {}
 
     public NativeDubboMethodInvoker(
             int clientId,
@@ -179,6 +183,30 @@ public final class NativeDubboMethodInvoker<R> {
                 timeoutMs);
     }
 
+    public CompletableFuture<NativeResponseHandle> invokeNativeJsonResponseAsync(int arg0) {
+        if (delegateSupplier != null) return delegate().invokeNativeJsonResponseAsync(arg0);
+        return invokePrimitiveNativeJson(int.class, 1, arg0);
+    }
+
+    public CompletableFuture<NativeResponseHandle> invokeNativeJsonResponseAsync(long arg0) {
+        if (delegateSupplier != null) return delegate().invokeNativeJsonResponseAsync(arg0);
+        return invokePrimitiveNativeJson(long.class, 2, arg0);
+    }
+
+    public CompletableFuture<NativeResponseHandle> invokeNativeJsonResponseAsync(boolean arg0) {
+        if (delegateSupplier != null) return delegate().invokeNativeJsonResponseAsync(arg0);
+        return invokePrimitiveNativeJson(boolean.class, 3, arg0 ? 1 : 0);
+    }
+
+    private CompletableFuture<NativeResponseHandle> invokePrimitiveNativeJson(Class<?> type, int kind, long value) {
+        if (returnType != byte[].class || parameterTypes.length != 1 || parameterTypes[0] != type) {
+            return CompletableFuture.failedFuture(new DubboConsumerException(
+                    "Native JSON response handle requires the exact declared " + type.getName() + " -> byte[] shape"));
+        }
+        return NativeDubboBridge.invokePrimitiveArgNativeJsonAsync(
+                clientId, serviceName, group, version, methodName, kind, value, timeoutMs);
+    }
+
     private R invokeWithArgs(Object[] args) {
         if (delegateSupplier != null) {
             return delegate().invokeWithArgs(args);
@@ -216,11 +244,68 @@ public final class NativeDubboMethodInvoker<R> {
             return future;
         }
         Object plan = legacyPlan();
-        byte[] requestBody = requestBody(plan, args);
-        return NativeDubboBridge.invokeAsync(clientId, requestBody, timeoutMs)
+        CompletableFuture<byte[]> response;
+        if (args.length == 0) {
+            response = NativeDubboBridge.invokeAsync(clientId, requestBody(plan, args), timeoutMs);
+        } else {
+            try (var request = LegacyCodecSupport.borrowRequest(plan, args, timeoutMs)) {
+                response = NativeDubboBridge.invokeRangeAsync(clientId, request.bytes(), request.length(), timeoutMs);
+            }
+        }
+        return response
                 .thenApplyAsync(
                         responseBody -> LegacyCodecSupport.decodeResponse(responseBody, plan),
                         legacyDecodeExecutor());
+    }
+
+    /** Generated closed schema only. No Java response graph is materialized on this explicit HTTP path. */
+    public CompletableFuture<NativeResponseHandle> invokeNativeTypedJsonResponseAsync(String schema, Object... args) {
+        if (delegateSupplier != null) return delegate().invokeNativeTypedJsonResponseAsync(schema, args);
+        Object[] actual = args == null ? EMPTY_ARGS : args;
+        validateArgs(actual);
+        CompiledSchema compiled = nativeJsonSchema;
+        if (compiled == null) {
+            synchronized (this) {
+                compiled = nativeJsonSchema;
+                if (compiled == null) {
+                    compiled = new CompiledSchema(schema, NativeDubboBridge.registerJsonSchema(clientId, schema));
+                    nativeJsonSchema = compiled;
+                }
+            }
+        }
+        if (!compiled.text().equals(schema)) throw new IllegalArgumentException("Native JSON schema cannot change for a method plan");
+        Object plan = legacyPlan();
+        if (actual.length == 0) {
+            byte[] bytes = requestBody(plan, actual);
+            return NativeDubboBridge.invokeSchemaAsync(clientId, bytes, bytes.length, timeoutMs, compiled.id());
+        }
+        try (var request = LegacyCodecSupport.borrowRequest(plan, actual, timeoutMs)) {
+            return NativeDubboBridge.invokeSchemaAsync(clientId, request.bytes(), request.length(), timeoutMs, compiled.id());
+        }
+    }
+
+    /** The JNI call owns a copy of the live range before the generated writer lease closes. */
+    public CompletableFuture<NativeResponseHandle> invokeNativeEncodedJsonResponseAsync(
+            String requestSchema, String responseSchema, NativeRequestWriter request) {
+        if (delegateSupplier != null) return delegate().invokeNativeEncodedJsonResponseAsync(requestSchema, responseSchema, request);
+        CompiledRequestPlan plan = nativeRequestPlan;
+        if (plan == null) plan = compileRequestPlan(requestSchema, responseSchema);
+        if (!plan.input().equals(requestSchema) || !plan.output().equals(responseSchema)) {
+            throw new IllegalArgumentException("Native request/response schema cannot change for a method plan");
+        }
+        return NativeDubboBridge.invokePreparedAsync(clientId, plan.id(), request, timeoutMs);
+    }
+
+    private synchronized CompiledRequestPlan compileRequestPlan(String input, String output) {
+        CompiledRequestPlan plan = nativeRequestPlan;
+        if (plan == null) {
+            int inputId = NativeDubboBridge.registerJsonSchema(clientId, input);
+            int outputId = output.isEmpty() ? 0 : NativeDubboBridge.registerJsonSchema(clientId, output);
+            int id = NativeDubboBridge.registerRequestPlan(clientId, serviceName, group, version,
+                    methodName, parameterTypesDesc, timeoutMs, inputId, outputId);
+            nativeRequestPlan = plan = new CompiledRequestPlan(input, output, id);
+        }
+        return plan;
     }
 
     private Executor legacyDecodeExecutor() {
