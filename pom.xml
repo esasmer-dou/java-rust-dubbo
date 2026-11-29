@@ -269,6 +269,12 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <version>3.5.2</version>
+        <configuration>
+          <!-- Hessian caches serializer contexts per class loader behind SoftReferences. HotSpot keeps
+               soft references across System.gc() until memory pressure; clear them at every GC so the
+               class-loader unloading test does not depend on heap size. OpenJ9 ignores this option. -->
+          <argLine>-XX:SoftRefLRUPolicyMSPerMB=0</argLine>
+        </configuration>
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
