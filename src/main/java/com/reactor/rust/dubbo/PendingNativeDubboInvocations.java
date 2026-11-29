@@ -5,13 +5,22 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.BiConsumer;
 
 final class PendingNativeDubboInvocations {
 
+    // Power-of-two direct-mapped slot table eliminates Long boxing and CHM.Node allocation on the hot path.
+    private static final int SLOT_CAPACITY = 2048;
+    private static final int SLOT_MASK = SLOT_CAPACITY - 1;
+
     private final AtomicLong callbackIds = new AtomicLong(1);
-    private final ConcurrentHashMap<Long, PendingInvoke<?>> pending = new ConcurrentHashMap<>();
+    private final AtomicReferenceArray<PendingInvoke<?>> slots = new AtomicReferenceArray<>(SLOT_CAPACITY);
+    private final ConcurrentHashMap<Long, PendingInvoke<?>> overflow = new ConcurrentHashMap<>();
+    private final AtomicInteger activeCount = new AtomicInteger();
+    private final AtomicInteger overflowCount = new AtomicInteger();
     private final AtomicBoolean guardActive = new AtomicBoolean();
     private final AtomicLong guardTasks = new AtomicLong();
     private final java.util.HashSet<Integer> clients = new java.util.HashSet<>();
@@ -22,7 +31,8 @@ final class PendingNativeDubboInvocations {
         } finally {
             synchronized (this) {
                 guardActive.set(false);
-                if (hasClients || !pending.isEmpty()) startGuard();
+                // Park at 0 Hz when no calls are active; begin() wakes the guard on the next live RPC.
+                if (activeCount.get() > 0) startGuard();
             }
         }
     };
@@ -30,15 +40,36 @@ final class PendingNativeDubboInvocations {
     PendingCall begin(int clientId) {
         long callbackId = nextCallbackId();
         PendingCall call = new PendingCall(clientId, callbackId);
-        pending.put(callbackId, call);
+        register(call);
         return call;
     }
 
     PendingNativeResponseCall beginNativeResponse(int clientId) {
         long callbackId = nextCallbackId();
         PendingNativeResponseCall call = new PendingNativeResponseCall(clientId, callbackId);
-        pending.put(callbackId, call);
+        register(call);
         return call;
+    }
+
+    private void register(PendingInvoke<?> call) {
+        int slot = slotIndex(call.callbackId());
+        activeCount.incrementAndGet();
+        call.slotIndex = slot;
+        if (!slots.compareAndSet(slot, null, call)) {
+            call.slotIndex = -1;
+            overflowCount.incrementAndGet();
+            overflow.put(call.callbackId(), call);
+        }
+        // Dekker-ordered with guardAction's guardActive.set(false) -> activeCount.get() check.
+        if (hasClients && !guardActive.get()) {
+            wakeGuard();
+        }
+    }
+
+    private synchronized void wakeGuard() {
+        if (hasClients && activeCount.get() > 0) {
+            startGuard();
+        }
     }
 
     void accepted(PendingCall call, int timeoutMs) {
@@ -52,7 +83,7 @@ final class PendingNativeDubboInvocations {
     private void accepted(PendingInvoke<?> invocation, int timeoutMs) {
         long guardTimeoutMs = Math.max(1L, timeoutMs) + 1_000L;
         invocation.guardDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(guardTimeoutMs);
-        if (invocation.isDone()) pending.remove(invocation.callbackId(), invocation);
+        if (invocation.isDone()) removeExact(invocation);
     }
 
     // Rust owns the RPC deadline. This is the existing +1s lost-callback guard,
@@ -74,19 +105,45 @@ final class PendingNativeDubboInvocations {
     synchronized void openClient(int clientId) {
         clients.add(clientId);
         hasClients = true;
-        // Schedule at client initialization, never from the per-RPC submission graph.
+        // Schedule once at client initialization, then park when idle.
         startGuard();
     }
 
     void expirePending(long nowNanos) {
-        for (var entry : pending.entrySet()) {
-            PendingInvoke<?> invocation = entry.getValue();
+        if (activeCount.get() == 0) {
+            return;
+        }
+        for (int i = 0; i < SLOT_CAPACITY; i++) {
+            PendingInvoke<?> invocation = slots.get(i);
+            if (invocation == null) {
+                continue;
+            }
             if (invocation.future().isDone()) {
-                pending.remove(entry.getKey(), invocation);
+                if (slots.compareAndSet(i, invocation, null)) {
+                    activeCount.decrementAndGet();
+                }
             } else if (invocation.guardDeadlineNanos != 0
                     && nowNanos - invocation.guardDeadlineNanos >= 0
-                    && pending.remove(entry.getKey(), invocation)) {
+                    && slots.compareAndSet(i, invocation, null)) {
+                activeCount.decrementAndGet();
                 invocation.future().completeExceptionally(new TimeoutException());
+            }
+        }
+        if (overflowCount.get() > 0) {
+            for (var entry : overflow.entrySet()) {
+                PendingInvoke<?> invocation = entry.getValue();
+                if (invocation.future().isDone()) {
+                    if (overflow.remove(entry.getKey(), invocation)) {
+                        overflowCount.decrementAndGet();
+                        activeCount.decrementAndGet();
+                    }
+                } else if (invocation.guardDeadlineNanos != 0
+                        && nowNanos - invocation.guardDeadlineNanos >= 0
+                        && overflow.remove(entry.getKey(), invocation)) {
+                    overflowCount.decrementAndGet();
+                    activeCount.decrementAndGet();
+                    invocation.future().completeExceptionally(new TimeoutException());
+                }
             }
         }
     }
@@ -100,39 +157,36 @@ final class PendingNativeDubboInvocations {
     }
 
     void rejected(PendingCall call, String message) {
-        rejected(call.callbackId(), call.future(), message);
+        rejectInvocation(call, new DubboConsumerException(message));
     }
 
     void rejected(PendingNativeResponseCall call, String message) {
-        rejected(call.callbackId(), call.future(), message);
+        rejectInvocation(call, new DubboConsumerException(message));
     }
 
     void rejected(PendingCall call, Throwable error) {
-        rejected(call.callbackId(), call.future(), error);
+        RuntimeException failure = error instanceof RuntimeException runtime
+                ? runtime
+                : new DubboConsumerException("Native Dubbo async invocation failed", error);
+        rejectInvocation(call, failure);
     }
 
     void rejected(PendingNativeResponseCall call, Throwable error) {
-        rejected(call.callbackId(), call.future(), error);
+        RuntimeException failure = error instanceof RuntimeException runtime
+                ? runtime
+                : new DubboConsumerException("Native Dubbo async invocation failed", error);
+        rejectInvocation(call, failure);
     }
 
-    private void rejected(long callbackId, CompletableFuture<?> future, String message) {
-        if (pending.remove(callbackId) != null) {
-            future.completeExceptionally(new DubboConsumerException(message));
-        }
-    }
-
-    private void rejected(long callbackId, CompletableFuture<?> future, Throwable error) {
-        if (pending.remove(callbackId) != null) {
-            RuntimeException failure = error instanceof RuntimeException runtime
-                    ? runtime
-                    : new DubboConsumerException("Native Dubbo async invocation failed", error);
-            future.completeExceptionally(failure);
+    private void rejectInvocation(PendingInvoke<?> call, RuntimeException failure) {
+        if (removeExact(call)) {
+            call.future().completeExceptionally(failure);
         }
     }
 
     @SuppressWarnings("unchecked")
     void complete(long callbackId, byte[] responseBody, String errorMessage) {
-        PendingInvoke<?> invocation = pending.remove(callbackId);
+        PendingInvoke<?> invocation = removeById(callbackId);
         if (invocation == null) {
             return;
         }
@@ -151,7 +205,7 @@ final class PendingNativeDubboInvocations {
             String contentType,
             String headers,
             String errorMessage) {
-        PendingInvoke<?> invocation = pending.remove(callbackId);
+        PendingInvoke<?> invocation = removeById(callbackId);
         if (invocation == null) {
             return false;
         }
@@ -172,16 +226,71 @@ final class PendingNativeDubboInvocations {
             clients.remove(clientId);
             hasClients = !clients.isEmpty();
         }
-        for (var entry : pending.entrySet()) {
-            PendingInvoke<?> invocation = entry.getValue();
-            if (invocation.clientId() == clientId && pending.remove(entry.getKey(), invocation)) {
+        if (activeCount.get() == 0) {
+            return;
+        }
+        for (int i = 0; i < SLOT_CAPACITY; i++) {
+            PendingInvoke<?> invocation = slots.get(i);
+            if (invocation != null && invocation.clientId() == clientId
+                    && slots.compareAndSet(i, invocation, null)) {
+                activeCount.decrementAndGet();
                 invocation.future().completeExceptionally(error);
+            }
+        }
+        if (overflowCount.get() > 0) {
+            for (var entry : overflow.entrySet()) {
+                PendingInvoke<?> invocation = entry.getValue();
+                if (invocation.clientId() == clientId && overflow.remove(entry.getKey(), invocation)) {
+                    overflowCount.decrementAndGet();
+                    activeCount.decrementAndGet();
+                    invocation.future().completeExceptionally(error);
+                }
             }
         }
     }
 
     int size() {
-        return pending.size();
+        return activeCount.get();
+    }
+
+    private PendingInvoke<?> removeById(long callbackId) {
+        int slot = slotIndex(callbackId);
+        PendingInvoke<?> candidate = slots.get(slot);
+        if (candidate != null && candidate.callbackId() == callbackId
+                && slots.compareAndSet(slot, candidate, null)) {
+            activeCount.decrementAndGet();
+            return candidate;
+        }
+        if (overflowCount.get() > 0) {
+            PendingInvoke<?> removed = overflow.remove(callbackId);
+            if (removed != null) {
+                overflowCount.decrementAndGet();
+                activeCount.decrementAndGet();
+                return removed;
+            }
+        }
+        return null;
+    }
+
+    private boolean removeExact(PendingInvoke<?> invocation) {
+        int slot = invocation.slotIndex;
+        if (slot >= 0) {
+            if (slots.compareAndSet(slot, invocation, null)) {
+                activeCount.decrementAndGet();
+                return true;
+            }
+            return false;
+        }
+        if (overflow.remove(invocation.callbackId(), invocation)) {
+            overflowCount.decrementAndGet();
+            activeCount.decrementAndGet();
+            return true;
+        }
+        return false;
+    }
+
+    private static int slotIndex(long callbackId) {
+        return (int) callbackId & SLOT_MASK;
     }
 
     private long nextCallbackId() {
@@ -203,6 +312,7 @@ final class PendingNativeDubboInvocations {
     private abstract static class PendingInvoke<T> extends CompletableFuture<T> {
         private final int clientId;
         private final long callbackId;
+        private int slotIndex;
         private volatile long guardDeadlineNanos;
 
         private PendingInvoke(int clientId, long callbackId) {

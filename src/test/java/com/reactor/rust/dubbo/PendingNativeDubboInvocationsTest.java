@@ -238,4 +238,53 @@ class PendingNativeDubboInvocationsTest {
         pending.completeNativeResponse(second.callbackId(), 9, 200, "application/json; charset=utf-8", "", null);
         assertEquals(0, pending.size());
     }
+
+    @Test
+    void overflowFallbackHandlesMoreThanSlotCapacityCallsCleanly() throws Exception {
+        PendingNativeDubboInvocations pending = new PendingNativeDubboInvocations();
+        int total = 2_100; // Exceeds 2048 direct slot capacity, forcing overflow map usage.
+        var calls = new java.util.ArrayList<PendingNativeDubboInvocations.PendingCall>(total);
+        for (int i = 0; i < total; i++) {
+            var call = pending.begin(i % 2 == 0 ? 1 : 2);
+            pending.accepted(call, 60_000);
+            calls.add(call);
+        }
+        assertEquals(total, pending.size());
+
+        // Complete first 1050 calls (both direct and overflow ids).
+        for (int i = 0; i < 1_050; i++) {
+            pending.complete(calls.get(i).callbackId(), new byte[]{(byte) i}, null);
+        }
+        assertEquals(total - 1_050, pending.size());
+        assertArrayEquals(new byte[]{42}, calls.get(42).future().get());
+
+        // Close client 1 (fails remaining even calls across both slots and overflow).
+        pending.closeClient(1, new DubboConsumerException("client-1 closed"));
+        // Expire all remaining client 2 calls across both slots and overflow.
+        pending.expirePending(System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(65));
+        assertEquals(0, pending.size());
+        for (int i = 1_050; i < total; i++) {
+            org.junit.jupiter.api.Assertions.assertTrue(calls.get(i).future().isCompletedExceptionally());
+        }
+    }
+
+    @Test
+    void idleGuardParksAndWakesOnNextCall() throws Exception {
+        PendingNativeDubboInvocations pending = new PendingNativeDubboInvocations();
+        pending.openClient(1);
+        // With zero active calls, the guard must park at 0 Hz after its initial tick.
+        await(() -> !pending.guardActiveForTest());
+        long tasksWhileIdle = pending.guardTasksForTest();
+        Thread.sleep(100);
+        assertEquals(tasksWhileIdle, pending.guardTasksForTest());
+
+        // Starting a live call must wake the guard automatically and collect lost callbacks.
+        var call = pending.begin(1);
+        pending.accepted(call, 1);
+        await(call::isDone);
+        ExecutionException error = assertThrows(ExecutionException.class, call::get);
+        assertInstanceOf(java.util.concurrent.TimeoutException.class, error.getCause());
+        assertEquals(0, pending.size());
+        pending.closeClient(1, new DubboConsumerException("closed"));
+    }
 }

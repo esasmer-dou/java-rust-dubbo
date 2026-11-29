@@ -6,9 +6,9 @@ import com.alibaba.com.caucho.hessian.io.Hessian2Input;
 import com.alibaba.com.caucho.hessian.io.Hessian2Output;
 import com.alibaba.com.caucho.hessian.io.SerializerFactory;
 
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.Map;
@@ -33,15 +33,41 @@ public final class NativeDubboCodec {
             "reactor.dubbo.hessian.request-buffer-retain-max-bytes",
             4 * 1024
     );
-    // A process bound, not a ThreadLocal: arbitrary caller/virtual threads cannot grow retention.
-    private static final AtomicReferenceArray<RequestCodec> REQUEST_CODECS = new AtomicReferenceArray<>(2);
+    private static final int RESPONSE_CODEC_RETAIN_MAX_BYTES = Integer.getInteger(
+            "reactor.dubbo.hessian.response-codec-retain-max-bytes",
+            16 * 1024
+    );
+    private static final int REQUEST_CODEC_POOL_SIZE = powerOfTwoPoolSize(
+            Integer.getInteger("reactor.dubbo.hessian.request-codec-pool-size", 8));
+    private static final int RESPONSE_CODEC_POOL_SIZE = powerOfTwoPoolSize(
+            Integer.getInteger("reactor.dubbo.hessian.response-codec-pool-size", 8));
+    // Process-bounded pools (not ThreadLocals): arbitrary caller/virtual threads cannot grow retention.
+    private static final AtomicReferenceArray<RequestCodec> REQUEST_CODECS =
+            new AtomicReferenceArray<>(REQUEST_CODEC_POOL_SIZE);
+    private static final int REQUEST_CODECS_MASK = REQUEST_CODEC_POOL_SIZE - 1;
+    private static final AtomicReferenceArray<ResponseCodec> RESPONSE_CODECS =
+            new AtomicReferenceArray<>(RESPONSE_CODEC_POOL_SIZE);
+    private static final int RESPONSE_CODECS_MASK = RESPONSE_CODEC_POOL_SIZE - 1;
+    private static final AtomicReferenceArray<HeaderEntry> HEADER_CACHE =
+            new AtomicReferenceArray<>(64);
     private static final AtomicReferenceArray<AttachmentEntry> ATTACHMENTS_CACHE =
             new AtomicReferenceArray<>(64);
     // Weak keys alone are insufficient: a factory itself refers back to its ClassLoader.
     private static final Map<ClassLoader, WeakReference<SerializerFactory>> SERIALIZER_FACTORIES = new WeakHashMap<>();
     private static final int MAX_FACTORY_HINTS = 64;
+    // Lock-free single-entry weak fast path for the dominant single-ClassLoader case.
+    private static volatile FactoryHint lastFactoryHint;
 
     private NativeDubboCodec() {}
+
+    private static int powerOfTwoPoolSize(int requested) {
+        int clamped = Math.max(1, Math.min(32, requested));
+        int size = 1;
+        while (size < clamped) {
+            size <<= 1;
+        }
+        return size;
+    }
 
     public static byte[] encodeRequest(MethodPlan plan, Object[] args, int timeoutMs) {
         try (EncodedRequest request = encodeBorrowedRequest(plan, args, timeoutMs)) {
@@ -50,49 +76,80 @@ public final class NativeDubboCodec {
     }
 
     public static EncodedRequest encodeBorrowedRequest(MethodPlan plan, Object[] args, int timeoutMs) {
-        return encodeBorrowedRequest(plan, args, timeoutMs, serializerFactory(plan));
+        return encodeBorrowedRequest(plan, args, timeoutMs, serializerFactory(plan), encodedHeader(plan));
     }
 
     static EncodedRequest encodeBorrowedRequest(MethodPlan plan, Object[] args, int timeoutMs,
             SerializerFactory factory) {
+        return encodeBorrowedRequest(plan, args, timeoutMs, factory, encodedHeader(plan));
+    }
+
+    static EncodedRequest encodeBorrowedRequest(MethodPlan plan, Object[] args, int timeoutMs,
+            SerializerFactory factory, byte[] headerBytes) {
+        Objects.requireNonNull(args, "args");
+        byte[] attachmentBytes = encodedAttachments(plan, timeoutMs);
         RequestCodec codec = borrowRequestCodec();
         boolean transferred = false;
+        boolean usedOutput = false;
         try {
             ReusableByteArrayOutputStream bytes = codec.bytes;
             bytes.reset();
-            Hessian2Output out = codec.output;
-            out.init(bytes);
-            out.setSerializerFactory(factory);
-            out.writeString(DUBBO_PROTOCOL_VERSION);
-            out.writeString(plan.serviceName);
-            out.writeString(plan.version);
-            out.writeString(plan.methodName);
-            out.writeString(plan.parameterTypesDesc);
-            for (Object arg : args) {
-                out.writeObject(arg);
+            bytes.write(headerBytes, 0, headerBytes.length);
+            if (args.length > 0) {
+                Hessian2Output out = codec.output;
+                usedOutput = true;
+                out.init(bytes);
+                out.setSerializerFactory(factory);
+                for (Object arg : args) {
+                    out.writeObject(arg);
+                }
+                out.flush();
             }
-            out.writeObject(attachments(plan, timeoutMs));
-            out.flush();
+            bytes.write(attachmentBytes, 0, attachmentBytes.length);
             transferred = true;
             return new EncodedRequest(codec);
         } catch (IOException e) {
             throw new DubboConsumerException("Failed to encode native Dubbo request for "
                     + plan.serviceName + "." + plan.methodName, e);
         } finally {
-            // free() clears object/class references and detaches the output stream, even on failure.
-            codec.output.free();
-            codec.output.setSerializerFactory(null);
+            if (usedOutput) {
+                // free() clears object/class references and detaches the output stream, even on failure.
+                codec.output.free();
+                codec.output.setSerializerFactory(null);
+            }
             if (!transferred) release(codec);
         }
     }
 
     private static RequestCodec borrowRequestCodec() {
-        for (int slot = 0; slot < REQUEST_CODECS.length(); slot++) {
-            RequestCodec codec = REQUEST_CODECS.getAndSet(slot, null);
+        int start = (int) Thread.currentThread().threadId() & REQUEST_CODECS_MASK;
+        int len = REQUEST_CODECS.length();
+        for (int i = 0; i < len; i++) {
+            RequestCodec codec = REQUEST_CODECS.getAndSet((start + i) & REQUEST_CODECS_MASK, null);
             if (codec != null) return codec;
         }
         // Concurrent/reentrant calls own independent codecs; excess instances are not retained.
         return new RequestCodec();
+    }
+
+    private static ResponseCodec borrowResponseCodec() {
+        int start = (int) Thread.currentThread().threadId() & RESPONSE_CODECS_MASK;
+        int len = RESPONSE_CODECS.length();
+        for (int i = 0; i < len; i++) {
+            ResponseCodec codec = RESPONSE_CODECS.getAndSet((start + i) & RESPONSE_CODECS_MASK, null);
+            if (codec != null) return codec;
+        }
+        return new ResponseCodec();
+    }
+
+    private static void release(ResponseCodec codec) {
+        int start = (int) Thread.currentThread().threadId() & RESPONSE_CODECS_MASK;
+        int len = RESPONSE_CODECS.length();
+        for (int i = 0; i < len; i++) {
+            if (RESPONSE_CODECS.compareAndSet((start + i) & RESPONSE_CODECS_MASK, null, codec)) {
+                return;
+            }
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -102,8 +159,14 @@ public final class NativeDubboCodec {
 
     @SuppressWarnings("unchecked")
     static <R> R decodeResponse(byte[] body, MethodPlan plan, SerializerFactory factory) {
-        Hessian2Input in = new Hessian2Input(new ByteArrayInputStream(body));
+        Objects.requireNonNull(body, "body");
+        ResponseCodec codec = borrowResponseCodec();
+        ReusableByteArrayInputStream stream = codec.stream;
+        Hessian2Input in = codec.input;
+        boolean reusable = false;
         try {
+            stream.reset(body);
+            in.init(stream);
             in.setSerializerFactory(factory);
             int flag = in.readInt();
             Object value = null;
@@ -129,6 +192,11 @@ public final class NativeDubboCodec {
             }
             // Hessian buffers ahead: the underlying stream's available() cannot prove exhaustion.
             if (in.read() != -1) throw new IOException("Trailing bytes after native Dubbo response");
+            // Stream is cleanly exhausted (_offset == _length); safe to reset and reuse if bounded.
+            if (body.length <= RESPONSE_CODEC_RETAIN_MAX_BYTES) {
+                in.resetBuffer();
+                reusable = true;
+            }
             if (exception) {
                 if (value instanceof Throwable throwable) {
                     throw new DubboConsumerException("Native Dubbo provider exception for "
@@ -146,10 +214,52 @@ public final class NativeDubboCodec {
         } finally {
             in.free();
             in.setSerializerFactory(null);
+            in.init(null);
+            stream.clear();
+            if (reusable) {
+                release(codec);
+            }
         }
     }
 
-    private static Map<String, Object> attachments(MethodPlan plan, int timeoutMs) {
+    static byte[] preencodeHeader(MethodPlan plan) {
+        try {
+            ReusableByteArrayOutputStream bytes = new ReusableByteArrayOutputStream(128);
+            Hessian2Output out = new Hessian2Output(bytes);
+            try {
+                out.writeString(DUBBO_PROTOCOL_VERSION);
+                out.writeString(plan.serviceName);
+                out.writeString(plan.version);
+                out.writeString(plan.methodName);
+                out.writeString(plan.parameterTypesDesc);
+                out.flush();
+                return bytes.toByteArray();
+            } finally {
+                out.free();
+            }
+        } catch (IOException e) {
+            throw new DubboConsumerException("Failed to pre-encode native Dubbo header for "
+                    + plan.serviceName + "." + plan.methodName, e);
+        }
+    }
+
+    private static byte[] encodedHeader(MethodPlan plan) {
+        int hash = Objects.hashCode(plan.serviceName);
+        hash = 31 * hash + Objects.hashCode(plan.version);
+        hash = 31 * hash + Objects.hashCode(plan.methodName);
+        hash = 31 * hash + Objects.hashCode(plan.parameterTypesDesc);
+        int slot = hash & (HEADER_CACHE.length() - 1);
+        HeaderEntry entry = HEADER_CACHE.get(slot);
+        if (entry != null && entry.matches(plan)) {
+            return entry.encodedBytes;
+        }
+        byte[] encoded = preencodeHeader(plan);
+        HEADER_CACHE.set(slot, new HeaderEntry(
+                plan.serviceName, plan.version, plan.methodName, plan.parameterTypesDesc, encoded));
+        return encoded;
+    }
+
+    private static byte[] encodedAttachments(MethodPlan plan, int timeoutMs) {
         int hash = Objects.hashCode(plan.serviceName);
         hash = 31 * hash + Objects.hashCode(plan.group);
         hash = 31 * hash + Objects.hashCode(plan.version);
@@ -157,13 +267,29 @@ public final class NativeDubboCodec {
         int slot = hash & (ATTACHMENTS_CACHE.length() - 1);
         AttachmentEntry entry = ATTACHMENTS_CACHE.get(slot);
         if (entry != null && entry.matches(plan, timeoutMs)) {
-            return entry.values;
+            return entry.encodedBytes;
         }
-        Map<String, Object> values = createAttachments(plan, timeoutMs);
-        // Collisions replace metadata only. Each caller keeps its own immutable map.
+        byte[] encoded = preencodeAttachments(createAttachments(plan, timeoutMs));
+        // Collisions replace metadata only. Each caller keeps its own immutable byte[].
         ATTACHMENTS_CACHE.set(slot, new AttachmentEntry(
-                plan.serviceName, plan.group, plan.version, timeoutMs, values));
-        return values;
+                plan.serviceName, plan.group, plan.version, timeoutMs, encoded));
+        return encoded;
+    }
+
+    private static byte[] preencodeAttachments(Map<String, Object> values) {
+        try {
+            ReusableByteArrayOutputStream bytes = new ReusableByteArrayOutputStream(160);
+            Hessian2Output out = new Hessian2Output(bytes);
+            try {
+                out.writeObject(values);
+                out.flush();
+                return bytes.toByteArray();
+            } finally {
+                out.free();
+            }
+        } catch (IOException e) {
+            throw new DubboConsumerException("Failed to pre-encode native Dubbo attachments", e);
+        }
     }
 
     static int retainedAttachmentCount() {
@@ -192,6 +318,13 @@ public final class NativeDubboCodec {
 
     static SerializerFactory serializerFactory(MethodPlan plan) {
         ClassLoader loader = plan.codecClassLoader == null ? NativeDubboCodec.class.getClassLoader() : plan.codecClassLoader;
+        FactoryHint cached = lastFactoryHint;
+        if (cached != null && cached.loaderRef.get() == loader) {
+            SerializerFactory factory = cached.factoryRef.get();
+            if (factory != null) {
+                return factory;
+            }
+        }
         synchronized (SERIALIZER_FACTORIES) {
             WeakReference<SerializerFactory> hint = SERIALIZER_FACTORIES.get(loader);
             SerializerFactory factory = hint == null ? null : hint.get();
@@ -203,6 +336,7 @@ public final class NativeDubboCodec {
                 }
                 SERIALIZER_FACTORIES.put(loader, new WeakReference<>(factory));
             }
+            lastFactoryHint = new FactoryHint(loader, factory);
             return factory;
         }
     }
@@ -210,8 +344,10 @@ public final class NativeDubboCodec {
     private static void release(RequestCodec codec) {
         codec.bytes.reset();
         if (codec.bytes.capacity() <= REQUEST_BUFFER_RETAIN_MAX_BYTES) {
-            for (int slot = 0; slot < REQUEST_CODECS.length(); slot++) {
-                if (REQUEST_CODECS.compareAndSet(slot, null, codec)) break;
+            int start = (int) Thread.currentThread().threadId() & REQUEST_CODECS_MASK;
+            int len = REQUEST_CODECS.length();
+            for (int i = 0; i < len; i++) {
+                if (REQUEST_CODECS.compareAndSet((start + i) & REQUEST_CODECS_MASK, null, codec)) break;
             }
         }
     }
@@ -238,13 +374,33 @@ public final class NativeDubboCodec {
             String parameterTypesDesc,
             ClassLoader codecClassLoader) {}
 
+    private record HeaderEntry(String serviceName, String version, String methodName,
+            String parameterTypesDesc, byte[] encodedBytes) {
+        private boolean matches(MethodPlan plan) {
+            return Objects.equals(serviceName, plan.serviceName)
+                    && Objects.equals(version, plan.version)
+                    && Objects.equals(methodName, plan.methodName)
+                    && Objects.equals(parameterTypesDesc, plan.parameterTypesDesc);
+        }
+    }
+
     private record AttachmentEntry(String serviceName, String group, String version,
-            int timeoutMs, Map<String, Object> values) {
+            int timeoutMs, byte[] encodedBytes) {
         private boolean matches(MethodPlan plan, int timeout) {
             return timeoutMs == timeout
                     && Objects.equals(serviceName, plan.serviceName)
                     && Objects.equals(group, plan.group)
                     && Objects.equals(version, plan.version);
+        }
+    }
+
+    private static final class FactoryHint {
+        private final WeakReference<ClassLoader> loaderRef;
+        private final WeakReference<SerializerFactory> factoryRef;
+
+        private FactoryHint(ClassLoader loader, SerializerFactory factory) {
+            this.loaderRef = new WeakReference<>(loader);
+            this.factoryRef = new WeakReference<>(factory);
         }
     }
 
@@ -259,9 +415,54 @@ public final class NativeDubboCodec {
         private byte[] buffer() { return buf; }
     }
 
+    private static final class ReusableByteArrayInputStream extends InputStream {
+        private static final byte[] EMPTY = new byte[0];
+        private byte[] buf = EMPTY;
+        private int pos;
+        private int count;
+
+        void reset(byte[] source) {
+            this.buf = source;
+            this.pos = 0;
+            this.count = source.length;
+        }
+
+        void clear() {
+            this.buf = EMPTY;
+            this.pos = 0;
+            this.count = 0;
+        }
+
+        @Override
+        public int read() {
+            return pos < count ? (buf[pos++] & 0xff) : -1;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) {
+            if (len == 0) return 0;
+            int avail = count - pos;
+            if (avail <= 0) return -1;
+            int copied = Math.min(len, avail);
+            System.arraycopy(buf, pos, b, off, copied);
+            pos += copied;
+            return copied;
+        }
+
+        @Override
+        public int available() {
+            return count - pos;
+        }
+    }
+
     private static final class RequestCodec {
         private final ReusableByteArrayOutputStream bytes =
                 new ReusableByteArrayOutputStream(REQUEST_BUFFER_INITIAL_BYTES);
         private final Hessian2Output output = new Hessian2Output();
+    }
+
+    private static final class ResponseCodec {
+        private final ReusableByteArrayInputStream stream = new ReusableByteArrayInputStream();
+        private final Hessian2Input input = new Hessian2Input(stream);
     }
 }

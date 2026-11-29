@@ -31,7 +31,11 @@ public final class NativeDubboLegacyCodec {
                 parameterTypesDesc,
                 codecClassLoader
         );
-        return new ScopedPlan(plan, NativeDubboCodec.serializerFactory(plan));
+        return new ScopedPlan(
+                plan,
+                NativeDubboCodec.serializerFactory(plan),
+                NativeDubboCodec.preencodeHeader(plan)
+        );
     }
 
     public static byte[] encodeRequest(Object plan, Object[] args, int timeoutMs) {
@@ -42,7 +46,8 @@ public final class NativeDubboLegacyCodec {
 
     public static NativeDubboCodec.EncodedRequest borrowRequest(Object plan, Object[] args, int timeoutMs) {
         if (plan instanceof ScopedPlan scoped) {
-            return NativeDubboCodec.encodeBorrowedRequest(scoped.method, args, timeoutMs, scoped.factory);
+            return NativeDubboCodec.encodeBorrowedRequest(
+                    scoped.method, args, timeoutMs, scoped.factory, scoped.encodedHeader);
         }
         return NativeDubboCodec.encodeBorrowedRequest((NativeDubboCodec.MethodPlan) plan, args, timeoutMs);
     }
@@ -54,7 +59,8 @@ public final class NativeDubboLegacyCodec {
         return NativeDubboCodec.decodeResponse(body, (NativeDubboCodec.MethodPlan) plan);
     }
 
-    // A live call plan, not a process cache, owns serializer metadata. No hot-path map lookup.
+    // A live call plan, not a process cache, owns serializer metadata and pre-encoded header bytes.
     private record ScopedPlan(NativeDubboCodec.MethodPlan method,
-            com.alibaba.com.caucho.hessian.io.SerializerFactory factory) {}
+            com.alibaba.com.caucho.hessian.io.SerializerFactory factory,
+            byte[] encodedHeader) {}
 }

@@ -266,6 +266,47 @@ class NativeDubboCodecTest {
     }
 
     @Test
+    void preencodedHeaderAndAttachmentsMatchDirectHessian2Output() throws Exception {
+        var plan = new NativeDubboCodec.MethodPlan("example.Equivalence", "g1", "2.0", "submit",
+                String.class, new Class<?>[]{String.class, CustomerPayload.class},
+                "Ljava/lang/String;L" + CustomerPayload.class.getName().replace('.', '/') + ";",
+                getClass().getClassLoader());
+        Object[] args = new Object[]{"İpek-ASCII", new CustomerPayload("C-9", "Çağrı 🌍")};
+        byte[] actual = NativeDubboCodec.encodeRequest(plan, args, 1500);
+
+        // Verify wire-level equivalence by decoding with standard Caucho Hessian2Input.
+        var in = new Hessian2Input(new ByteArrayInputStream(actual));
+        in.setSerializerFactory(new SerializerFactory(getClass().getClassLoader()));
+        assertEquals("2.0.2", in.readString());
+        assertEquals("example.Equivalence", in.readString());
+        assertEquals("2.0", in.readString());
+        assertEquals("submit", in.readString());
+        assertEquals(plan.parameterTypesDesc(), in.readString());
+        assertEquals("İpek-ASCII", in.readObject(String.class));
+        assertEquals(new CustomerPayload("C-9", "Çağrı 🌍"), in.readObject(CustomerPayload.class));
+        Map<?, ?> attachments = (Map<?, ?>) in.readObject(Map.class);
+        assertEquals("example.Equivalence", attachments.get("interface"));
+        assertEquals("g1", attachments.get("group"));
+        assertEquals("2.0", attachments.get("version"));
+        assertEquals("1500", attachments.get("timeout"));
+        assertEquals(-1, in.read());
+
+        // Also verify 0-arg fast path (bypasses Hessian2Output completely).
+        var noArgPlan = new NativeDubboCodec.MethodPlan("example.Equivalence", null, null, "ping",
+                byte[].class, new Class<?>[0], "", getClass().getClassLoader());
+        byte[] noArgActual = NativeDubboCodec.encodeRequest(noArgPlan, new Object[0], 500);
+        var noArgIn = new Hessian2Input(new ByteArrayInputStream(noArgActual));
+        assertEquals("2.0.2", noArgIn.readString());
+        assertEquals("example.Equivalence", noArgIn.readString());
+        assertNull(noArgIn.readString());
+        assertEquals("ping", noArgIn.readString());
+        assertEquals("", noArgIn.readString());
+        Map<?, ?> noArgAttachments = (Map<?, ?>) noArgIn.readObject(Map.class);
+        assertEquals("500", noArgAttachments.get("timeout"));
+        assertEquals(-1, noArgIn.read());
+    }
+
+    @Test
     void decodesTypedListWhenThreadContextClassLoaderIsMissing() throws Exception {
         Method method = CatalogService.class.getMethod("typedCustomers");
         NativeDubboCodec.MethodPlan plan = new NativeDubboCodec.MethodPlan(
