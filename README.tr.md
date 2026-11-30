@@ -2,8 +2,8 @@
 
 [English](README.md) | [Türkçe](README.tr.md)
 
-[![Sürüm](https://img.shields.io/badge/release-0.10.0-blue.svg)](https://github.com/esasmer-dou/java-rust-dubbo/releases/tag/v0.10.0)
-[![REST Hattı](https://img.shields.io/badge/rust--java--rest-4.10.1-green.svg)](https://github.com/esasmer-dou/rust-java-rest/releases/tag/v4.10.1)
+[![Sürüm](https://img.shields.io/badge/release-0.11.0-blue.svg)](https://github.com/esasmer-dou/java-rust-dubbo/releases/tag/v0.11.0)
+[![REST Hattı](https://img.shields.io/badge/rust--java--rest-4.11.0-green.svg)](https://github.com/esasmer-dou/rust-java-rest/releases/tag/v4.11.0)
 [![Java](https://img.shields.io/badge/Java-21-orange.svg)](https://adoptium.net/)
 
 **Rust-Java REST servisleri için derleme zamanı istemci üreten hafif Dubbo consumer kütüphanesi.**
@@ -26,7 +26,7 @@ Sürecinize Apache Dubbo, Netty, Spring Boot veya ZooKeeper eklemeden, Java 21 R
 
 ### 1. Maven Bağımlılığını Ekleyin
 
-`rust-java-platform-parent` (`4.10.1`) ile önerilen kurulum:
+`rust-java-platform-parent` (`4.11.0`) ile önerilen kurulum:
 
 ```xml
 <dependency>
@@ -41,7 +41,7 @@ Veya doğrudan ekleyin:
 <dependency>
   <groupId>com.reactor</groupId>
   <artifactId>java-rust-dubbo</artifactId>
-  <version>0.10.0</version>
+  <version>0.11.0</version>
 </dependency>
 ```
 
@@ -139,6 +139,6 @@ reactor.dubbo.registry-check=false
 
 ## Dokümantasyon ve Örnekler
 
-- [Operasyon Rehberi](docs/functional-operations.tr.md) · [Üretim Rehberi](docs/PRODUCTION_GUIDE.md) · [Sürüm Notları (v0.10.0)](docs/RELEASE_NOTES_v0.10.0.tr.md)
+- [Operasyon Rehberi](docs/functional-operations.tr.md) · [Üretim Rehberi](docs/PRODUCTION_GUIDE.md) · [Sürüm Notları (v0.11.0)](docs/RELEASE_NOTES_v0.11.0.tr.md)
 - **Çalışır Örnekler:** [rest-sample-dubbo-consumer](https://github.com/esasmer-dou/rest-sample-dubbo-consumer) · [rest-sample-dubbo-provider](https://github.com/esasmer-dou/rest-sample-dubbo-provider)
 - **Spring Boot 3 mü kullanıyorsunuz?** [java-rust-dubbo-spring-boot](https://github.com/esasmer-dou/java-rust-dubbo-spring-boot) reposuna bakın.
