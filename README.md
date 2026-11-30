@@ -2,8 +2,8 @@
 
 [English](README.md) | [Türkçe](README.tr.md)
 
-[![Release](https://img.shields.io/badge/release-0.10.0-blue.svg)](https://github.com/esasmer-dou/java-rust-dubbo/releases/tag/v0.10.0)
-[![REST Line](https://img.shields.io/badge/rust--java--rest-4.10.1-green.svg)](https://github.com/esasmer-dou/rust-java-rest/releases/tag/v4.10.1)
+[![Release](https://img.shields.io/badge/release-0.11.0-blue.svg)](https://github.com/esasmer-dou/java-rust-dubbo/releases/tag/v0.11.0)
+[![REST Line](https://img.shields.io/badge/rust--java--rest-4.11.0-green.svg)](https://github.com/esasmer-dou/rust-java-rest/releases/tag/v4.11.0)
 [![Java](https://img.shields.io/badge/Java-21-orange.svg)](https://adoptium.net/)
 
 **A lightweight, generated-client Dubbo consumer library for Rust-Java REST services.**
@@ -26,7 +26,7 @@ Call Dubbo providers from Java 21 REST handlers with a Rust native TCP transport
 
 ### 1. Add Maven Dependency
 
-Recommended with `rust-java-platform-parent` (`4.10.1`):
+Recommended with `rust-java-platform-parent` (`4.11.0`):
 
 ```xml
 <dependency>
@@ -41,7 +41,7 @@ Or add `java-rust-dubbo` directly:
 <dependency>
   <groupId>com.reactor</groupId>
   <artifactId>java-rust-dubbo</artifactId>
-  <version>0.10.0</version>
+  <version>0.11.0</version>
 </dependency>
 ```
 
@@ -139,6 +139,6 @@ reactor.dubbo.registry-check=false
 
 ## Documentation & Samples
 
-- [Operations Guide](docs/functional-operations.md) · [Production Guide](docs/PRODUCTION_GUIDE.md) · [Release Notes (v0.10.0)](docs/RELEASE_NOTES_v0.10.0.md)
+- [Operations Guide](docs/functional-operations.md) · [Production Guide](docs/PRODUCTION_GUIDE.md) · [Release Notes (v0.11.0)](docs/RELEASE_NOTES_v0.11.0.md)
 - **Live Samples:** [rest-sample-dubbo-consumer](https://github.com/esasmer-dou/rest-sample-dubbo-consumer) · [rest-sample-dubbo-provider](https://github.com/esasmer-dou/rest-sample-dubbo-provider)
 - **Using Spring Boot 3?** See [java-rust-dubbo-spring-boot](https://github.com/esasmer-dou/java-rust-dubbo-spring-boot).
