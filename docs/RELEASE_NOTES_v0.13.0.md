@@ -1,27 +1,11 @@
-# 0.13.0: M-03 Dubbo Demux Concurrency Unlock, Zero-Sync Codec & Direct Provider Dispatch
+# Java-Rust Dubbo 0.13.0
 
-[English](RELEASE_NOTES_v0.13.0.md) | [Turkish](RELEASE_NOTES_v0.13.0.tr.md)
+[English](RELEASE_NOTES_v0.13.0.md) | [Türkçe](RELEASE_NOTES_v0.13.0.tr.md)
 
-Use `com.reactor:java-rust-dubbo:0.13.0` (and the `native-provider` modules at `0.13.0`)
-with REST/platform `4.13.0` and `rust-spring` `d72c2ae`. Dubbo JNI ABI `7` and Spring Dubbo
-ABI `3` are unchanged (`K-001`).
+Delivers major throughput, latency, and memory efficiency gains across the Rust Dubbo transport, Java serialization codec, and direct provider dispatch paths.
 
-## What Changed
-
-- **Rust Dubbo `tokio-demux` & Hessian→JSON transcode (`M-03`, `rust-spring` `d72c2ae`):**
-  Scaled `completion_body_budget` permits (`workers * 16`, bounded by queue, default `32` vs `4`)
-  with a `try_acquire_owned()` zero-timer fast path; kept persistent daemon `JNIEnv` attachment
-  and zero-local-frame `NativeJson` completion on completion workers; added wait-free 64-slot
-  `fast_clients()`, `OnceLock` schema/plan fast tables, 4 KiB stack packed request buffers,
-  borrowed `JavaStr` reads, `Option` demux with 4 KiB `BufReader`, and zero-alloc `dubbo_json`
-  transcode with per-`Class` cached field order.
-- **Java codec, `NativeRequestWriter` & zero-boxing `native-provider` dispatch (`M-03`):**
-  Replaced synchronized `ByteArrayOutputStream` with unsynchronized `ReusableByteArrayOutputStream`
-  in `NativeDubboCodec`, cached pre-encoded attachment bytes per timeout in `ScopedPlan`,
-  expanded `NativeRequestWriter.POOL` to 16 thread-hashed slots with unrolled primitives, added
-  `ProviderConcurrencyGate.isUnbounded()` noop fast path, and generated backwards-compatible
-  zero-boxing `NativeServiceContract.dispatchDirect(...)` with thread-hashed context borrowing.
-- **Measured paired A/B (`m03-dubbo-c16`, c=16, OpenJ9 21 `-XX:-UseJITServer`, 6 pairs, 0 errors):**
-  **RPS +93.70%** PASS (`2,231 -> 4,323`, 95% CI `[+91.87%, +95.56%]`), **p99 -25.69%** PASS
-  (`8.19 -> 6.06 ms`, pooled **-17.9%**), **CPU/req -45.65%** (`403.6 -> 219.3 us`), steady RSS
-  **-0.32 MiB** PASS, steady/post-idle anon `+0.04 / +0.04 MiB` PASS, lifetime peak **-48.35 MiB**.
+### Highlights
+- **Runtime & Transcoding:** Scaled completion body concurrency permits (default `32` vs. `4`) with a non-blocking fast path, persistent JNI worker attachment, and zero-allocation Hessian-to-JSON transcoding using per-class cached field ordering and 4 KiB stack-packed buffers.
+- **Codec & Provider Dispatch:** Replaced synchronized codec streams with reusable worker-local buffers, expanded thread-hashed writer pooling to 16 slots, and added backwards-compatible zero-boxing direct provider dispatch.
+- **Performance:** Verified on OpenJ9 21 (16-concurrency, 0 errors) with **+93.70% RPS** (`2,231 -> 4,323`), **-25.69% p99 latency** (`8.19 -> 6.06 ms`), **-45.65% CPU/req**, **-0.32 MiB** steady RSS, and **-48.35 MiB** lifetime peak RSS.
+- **Compatibility:** Aligns `com.reactor:java-rust-dubbo:0.13.0` and `native-provider` (`0.13.0`) with REST/platform `4.13.0`; Dubbo JNI ABI `7` and Spring Dubbo ABI `3` remain unchanged.
