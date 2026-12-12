@@ -31,11 +31,12 @@ public final class NativeProviderBinding<T> {
     Prepared<T> prepare(ProviderDispatcherDecorator decorator) {
         ProviderMethodDispatcher<T> dispatcher = Objects.requireNonNull(contract.dispatcher(), "generated dispatcher");
         if (decorator != null) dispatcher = Objects.requireNonNull(decorator.decorate(contract.serviceType(), dispatcher), "decorated dispatcher");
-        return new Prepared<>(this, dispatcher, ProviderConcurrencyGate.forService(contract.serviceType(), limits));
+        ProviderConcurrencyGate gate = ProviderConcurrencyGate.forService(contract.serviceType(), limits);
+        return new Prepared<>(this, dispatcher, gate, decorator == null && gate.isUnbounded());
     }
 
     record Prepared<T>(NativeProviderBinding<T> binding, ProviderMethodDispatcher<T> dispatcher,
-                       ProviderConcurrencyGate gate) {
+                       ProviderConcurrencyGate gate, boolean directFastPath) {
         Object invoke(NativeServiceContract.Method method, Object[] arguments) throws Throwable {
             var permit = gate.acquireOrReject(method.name());
             try { return invokeBusiness(method, arguments); }
@@ -44,6 +45,11 @@ public final class NativeProviderBinding<T> {
 
         Object invokeBusiness(NativeServiceContract.Method method, Object[] arguments) throws Throwable {
             return dispatcher.invoke(binding.implementation, method.name(), method.dispatchTypes(), arguments);
+        }
+
+        int dispatchDirect(int methodId, com.reactor.rust.dubbo.runtime.Hessian2Input input,
+                           com.reactor.rust.dubbo.runtime.Hessian2Output output) {
+            return binding.contract.dispatchDirect(methodId, binding.implementation, input, output);
         }
     }
 }

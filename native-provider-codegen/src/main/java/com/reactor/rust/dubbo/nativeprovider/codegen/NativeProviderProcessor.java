@@ -96,6 +96,32 @@ public final class NativeProviderProcessor extends AbstractProcessor {
         line(out, " public void writeResult(int id,Hessian2Output out,Object value) { switch(id) {");
         for (int i=0;i<methods.size();i++) { var t=methods.get(i).getReturnType(); line(out," case "+(i+1)+" -> {"+(t.getKind()==TypeKind.VOID?"":codec.write(t,cast(t,"value")))+"}"); }
         line(out, " default -> throw new DubboCodecException(\"Unknown method id\"); } }");
+        line(out, " @Override public int dispatchDirect(int id," + type + " target,Hessian2Input in,Hessian2Output out) { switch(id) {");
+        for (int i = 0; i < methods.size(); i++) {
+            var method = methods.get(i);
+            var params = method.getParameters();
+            var ret = method.getReturnType();
+            line(out, " case " + (i + 1) + " -> {");
+            List<String> callArgs = new ArrayList<>(params.size());
+            for (int a = 0; a < params.size(); a++) {
+                var pt = params.get(a).asType();
+                line(out, " " + pt + " a" + a + "=" + codec.read(pt) + ";");
+                callArgs.add("a" + a);
+            }
+            line(out, " if(in.remaining()!=0)throw new DubboCodecException(\"Trailing argument bytes\");");
+            if (ret.getKind() == TypeKind.VOID) {
+                line(out, " try { target." + method.getSimpleName() + "(" + String.join(",", callArgs) + "); } catch(Throwable failure) { if(failure instanceof Error fatal)throw fatal; out.writeInt(0); out.writeRemoteThrowable(failure); return out.position(); }");
+                line(out, " out.writeInt(2); return out.position(); }");
+            } else {
+                line(out, " " + ret + " res; try { res=target." + method.getSimpleName() + "(" + String.join(",", callArgs) + "); } catch(Throwable failure) { if(failure instanceof Error fatal)throw fatal; out.writeInt(0); out.writeRemoteThrowable(failure); return out.position(); }");
+                if (ret.getKind().isPrimitive()) {
+                    line(out, " out.writeInt(1); " + codec.write(ret, "res") + " return out.position(); }");
+                } else {
+                    line(out, " if(res==null){out.writeInt(2);}else{out.writeInt(1); " + codec.write(ret, "res") + "} return out.position(); }");
+                }
+            }
+        }
+        line(out, " default -> throw new DubboCodecException(\"Unknown method id\"); } }");
         codec.emit(out);
         line(out, "}");
         try (Writer writer = processingEnv.getFiler().createSourceFile(qualified, definition, service).openWriter()) { writer.write(out.toString()); }
@@ -219,11 +245,12 @@ public final class NativeProviderProcessor extends AbstractProcessor {
         }
         private void emitEnum(StringBuilder s,TypeElement e,int id) {
             String type=e.getQualifiedName().toString();
-            line(s,"private static "+type+" read"+id+"(Hessian2Input in){if(in.readNull())return null;if(in.isReference())return ("+type+")in.readReference();int ref=in.referenceCount();in.expectObject("+quote(binary(e))+",new String[]{\"name\"});"+type+" value=switch(in.readString()){");
+            line(s,"private static final String[] E"+id+"=new String[]{\"name\"};");
+            line(s,"private static "+type+" read"+id+"(Hessian2Input in){if(in.readNull())return null;if(in.isReference())return ("+type+")in.readReference();int ref=in.referenceCount();in.expectObject("+quote(binary(e))+",E"+id+");"+type+" value=switch(in.readString()){");
             line(s,"case null -> throw new DubboCodecException(\"Null enum constant\");");
             for(var f:e.getEnclosedElements())if(f.getKind()==ElementKind.ENUM_CONSTANT)line(s,"case "+quote(f.getSimpleName().toString())+" -> "+type+"."+f.getSimpleName()+";");
             line(s,"default -> throw new DubboCodecException(\"Unknown enum constant\");};return in.completeReference(ref,value);}");
-            line(s,"private static void write"+id+"(Hessian2Output out,"+type+" value){if(value==null){out.writeNull();return;}out.writeObjectStart("+quote(binary(e))+",new String[]{\"name\"});out.writeString(value.name());}");
+            line(s,"private static void write"+id+"(Hessian2Output out,"+type+" value){if(value==null){out.writeNull();return;}out.writeObjectStart("+quote(binary(e))+",E"+id+");out.writeString(value.name());}");
         }
         private String defaultValue(TypeMirror t) { return t.getKind()==TypeKind.BOOLEAN?"false":t.getKind().isPrimitive()?"0":"null"; }
     }

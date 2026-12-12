@@ -12,6 +12,7 @@ final class ProviderConcurrencyGate {
     private final int maxConcurrentInvocations;
     private final Semaphore serviceSemaphore;
     private final Map<String, MethodGate> methodGates;
+    private final boolean unbounded;
 
     private ProviderConcurrencyGate(
             Class<?> serviceType,
@@ -22,6 +23,7 @@ final class ProviderConcurrencyGate {
                 ? new Semaphore(executionConfig.maxConcurrentInvocations(), false)
                 : null;
         this.methodGates = methodGates(executionConfig.methodMaxConcurrentInvocations());
+        this.unbounded = this.serviceSemaphore == null && this.methodGates.isEmpty();
     }
 
     static ProviderConcurrencyGate forService(
@@ -30,14 +32,21 @@ final class ProviderConcurrencyGate {
         return new ProviderConcurrencyGate(serviceType, executionConfig);
     }
 
+    boolean isUnbounded() {
+        return unbounded;
+    }
+
     MethodGate acquireOrReject(String methodName) {
+        if (unbounded) {
+            return null;
+        }
         if (serviceSemaphore != null && !serviceSemaphore.tryAcquire()) {
             throw new RejectedExecutionException("Dubbo provider concurrency limit exceeded for "
                     + serviceName + "." + methodName
                     + " maxConcurrent=" + maxConcurrentInvocations);
         }
 
-        MethodGate methodGate = methodGates.get(methodName);
+        MethodGate methodGate = methodGates.isEmpty() ? null : methodGates.get(methodName);
         if (methodGate == null || methodGate.tryAcquire()) {
             return methodGate;
         }
@@ -51,6 +60,9 @@ final class ProviderConcurrencyGate {
     }
 
     void release(MethodGate methodGate) {
+        if (unbounded) {
+            return;
+        }
         if (methodGate != null) {
             methodGate.release();
         }

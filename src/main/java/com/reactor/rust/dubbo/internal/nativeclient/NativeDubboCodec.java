@@ -6,10 +6,11 @@ import com.alibaba.com.caucho.hessian.io.Hessian2Input;
 import com.alibaba.com.caucho.hessian.io.Hessian2Output;
 import com.alibaba.com.caucho.hessian.io.SerializerFactory;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.ref.WeakReference;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -38,9 +39,9 @@ public final class NativeDubboCodec {
             16 * 1024
     );
     private static final int REQUEST_CODEC_POOL_SIZE = powerOfTwoPoolSize(
-            Integer.getInteger("reactor.dubbo.hessian.request-codec-pool-size", 8));
+            Integer.getInteger("reactor.dubbo.hessian.request-codec-pool-size", 16));
     private static final int RESPONSE_CODEC_POOL_SIZE = powerOfTwoPoolSize(
-            Integer.getInteger("reactor.dubbo.hessian.response-codec-pool-size", 8));
+            Integer.getInteger("reactor.dubbo.hessian.response-codec-pool-size", 16));
     // Process-bounded pools (not ThreadLocals): arbitrary caller/virtual threads cannot grow retention.
     private static final AtomicReferenceArray<RequestCodec> REQUEST_CODECS =
             new AtomicReferenceArray<>(REQUEST_CODEC_POOL_SIZE);
@@ -86,8 +87,12 @@ public final class NativeDubboCodec {
 
     static EncodedRequest encodeBorrowedRequest(MethodPlan plan, Object[] args, int timeoutMs,
             SerializerFactory factory, byte[] headerBytes) {
+        return encodeBorrowedRequest(plan, args, timeoutMs, factory, headerBytes, encodedAttachments(plan, timeoutMs));
+    }
+
+    static EncodedRequest encodeBorrowedRequest(MethodPlan plan, Object[] args, int timeoutMs,
+            SerializerFactory factory, byte[] headerBytes, byte[] attachmentBytes) {
         Objects.requireNonNull(args, "args");
-        byte[] attachmentBytes = encodedAttachments(plan, timeoutMs);
         RequestCodec codec = borrowRequestCodec();
         boolean transferred = false;
         boolean usedOutput = false;
@@ -276,6 +281,10 @@ public final class NativeDubboCodec {
         return encoded;
     }
 
+    static byte[] preencodeAttachments(MethodPlan plan, int timeoutMs) {
+        return preencodeAttachments(createAttachments(plan, timeoutMs));
+    }
+
     private static byte[] preencodeAttachments(Map<String, Object> values) {
         try {
             ReusableByteArrayOutputStream bytes = new ReusableByteArrayOutputStream(160);
@@ -404,15 +413,57 @@ public final class NativeDubboCodec {
         }
     }
 
-    private static final class ReusableByteArrayOutputStream extends ByteArrayOutputStream {
+    /** Unsynchronized growable buffer; each RequestCodec is exclusively owned while borrowed. */
+    private static final class ReusableByteArrayOutputStream extends OutputStream {
+        private byte[] buf;
+        private int count;
+
         private ReusableByteArrayOutputStream(int size) {
-            super(Math.max(64, size));
+            this.buf = new byte[Math.max(64, size)];
+        }
+
+        private void ensureCapacity(int minCapacity) {
+            if (minCapacity > buf.length) {
+                int newCapacity = Math.max(minCapacity, buf.length << 1);
+                buf = Arrays.copyOf(buf, newCapacity);
+            }
+        }
+
+        @Override
+        public void write(int b) {
+            ensureCapacity(count + 1);
+            buf[count++] = (byte) b;
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) {
+            if (len == 0) {
+                return;
+            }
+            ensureCapacity(count + len);
+            System.arraycopy(b, off, buf, count, len);
+            count += len;
+        }
+
+        private void reset() {
+            count = 0;
+        }
+
+        private int size() {
+            return count;
+        }
+
+        private byte[] toByteArray() {
+            return Arrays.copyOf(buf, count);
         }
 
         private int capacity() {
             return buf.length;
         }
-        private byte[] buffer() { return buf; }
+
+        private byte[] buffer() {
+            return buf;
+        }
     }
 
     private static final class ReusableByteArrayInputStream extends InputStream {

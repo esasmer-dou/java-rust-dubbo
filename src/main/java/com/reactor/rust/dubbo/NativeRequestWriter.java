@@ -7,7 +7,9 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 /** Generated accessor transport only. Hessian serialization belongs to Rust. */
 public final class NativeRequestWriter implements AutoCloseable {
     private static final int LIMIT = 16 * 1024 * 1024;
-    private static final AtomicReferenceArray<byte[]> POOL = new AtomicReferenceArray<>(2);
+    private static final int POOL_SIZE = 16;
+    private static final int POOL_MASK = POOL_SIZE - 1;
+    private static final AtomicReferenceArray<byte[]> POOL = new AtomicReferenceArray<>(POOL_SIZE);
     private byte[] bytes;
     private int length;
     private int nodes;
@@ -15,8 +17,9 @@ public final class NativeRequestWriter implements AutoCloseable {
     private NativeRequestWriter(byte[] bytes) { this.bytes = bytes; }
 
     public static NativeRequestWriter borrow() {
-        for (int i = 0; i < POOL.length(); i++) {
-            byte[] bytes = POOL.getAndSet(i, null);
+        int start = (int) Thread.currentThread().threadId() & POOL_MASK;
+        for (int i = 0; i < POOL_SIZE; i++) {
+            byte[] bytes = POOL.getAndSet((start + i) & POOL_MASK, null);
             if (bytes != null) return new NativeRequestWriter(bytes);
         }
         return new NativeRequestWriter(new byte[256]);
@@ -45,20 +48,46 @@ public final class NativeRequestWriter implements AutoCloseable {
     public void value(Double value) { if (value == null) present(null); else value(value.doubleValue()); }
     public void value(String value) {
         if (!present(value)) return;
-        if (value.length() > (LIMIT - 4) / 2) throw new IllegalArgumentException("Native request string exceeds byte budget");
-        integer(value.length()); reserve(value.length() * 2);
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i); bytes[length++] = (byte) (c >>> 8); bytes[length++] = (byte) c;
+        int charLen = value.length();
+        if (charLen > (LIMIT - 4) / 2) throw new IllegalArgumentException("Native request string exceeds byte budget");
+        reserve(4 + charLen * 2);
+        byte[] buf = this.bytes;
+        int pos = this.length;
+        buf[pos++] = (byte) (charLen >>> 24);
+        buf[pos++] = (byte) (charLen >>> 16);
+        buf[pos++] = (byte) (charLen >>> 8);
+        buf[pos++] = (byte) charLen;
+        for (int i = 0; i < charLen; i++) {
+            char c = value.charAt(i);
+            buf[pos++] = (byte) (c >>> 8);
+            buf[pos++] = (byte) c;
         }
+        this.length = pos;
     }
 
     private void integer(int value) {
         reserve(4);
-        for (int shift = 24; shift >= 0; shift -= 8) bytes[length++] = (byte) (value >>> shift);
+        byte[] buf = this.bytes;
+        int pos = this.length;
+        buf[pos++] = (byte) (value >>> 24);
+        buf[pos++] = (byte) (value >>> 16);
+        buf[pos++] = (byte) (value >>> 8);
+        buf[pos++] = (byte) value;
+        this.length = pos;
     }
     private void wide(long value) {
         reserve(8);
-        for (int shift = 56; shift >= 0; shift -= 8) bytes[length++] = (byte) (value >>> shift);
+        byte[] buf = this.bytes;
+        int pos = this.length;
+        buf[pos++] = (byte) (value >>> 56);
+        buf[pos++] = (byte) (value >>> 48);
+        buf[pos++] = (byte) (value >>> 40);
+        buf[pos++] = (byte) (value >>> 32);
+        buf[pos++] = (byte) (value >>> 24);
+        buf[pos++] = (byte) (value >>> 16);
+        buf[pos++] = (byte) (value >>> 8);
+        buf[pos++] = (byte) value;
+        this.length = pos;
     }
     private void reserve(int additional) {
         if (bytes == null) throw new IllegalStateException("Native request lease is closed");
@@ -80,7 +109,10 @@ public final class NativeRequestWriter implements AutoCloseable {
         if (released == null) return;
         Arrays.fill(released, 0, length, (byte) 0);
         if (released.length <= 4096) {
-            for (int i = 0; i < POOL.length(); i++) if (POOL.compareAndSet(i, null, released)) break;
+            int start = (int) Thread.currentThread().threadId() & POOL_MASK;
+            for (int i = 0; i < POOL_SIZE; i++) {
+                if (POOL.compareAndSet((start + i) & POOL_MASK, null, released)) break;
+            }
         }
     }
 }

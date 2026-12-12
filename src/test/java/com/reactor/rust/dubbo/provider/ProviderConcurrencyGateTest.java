@@ -44,8 +44,15 @@ class ProviderConcurrencyGateTest {
                 TestService.class,
                 PlainDubboProvider.ServiceExecutionConfig.unbounded());
 
+        org.junit.jupiter.api.Assertions.assertTrue(gate.isUnbounded());
         ProviderConcurrencyGate.MethodGate permit = gate.acquireOrReject("read");
+        org.junit.jupiter.api.Assertions.assertNull(permit);
         gate.release(permit);
+
+        ProviderConcurrencyGate bounded = ProviderConcurrencyGate.forService(
+                TestService.class,
+                PlainDubboProvider.ServiceExecutionConfig.bounded(2, Map.of()));
+        org.junit.jupiter.api.Assertions.assertFalse(bounded.isUnbounded());
     }
 
     private interface TestService {
