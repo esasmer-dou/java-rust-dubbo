@@ -38,4 +38,42 @@ class NativeRequestWriterTest {
             assertThrows(IllegalArgumentException.class, () -> writer.present(null));
         }
     }
+    @Test void concurrentBorrowAndReleaseAcrossSixteenLeasesIsolatesBuffers() throws Exception {
+        int threads = 16;
+        var barrier = new java.util.concurrent.CyclicBarrier(threads);
+        var errors = new java.util.concurrent.ConcurrentLinkedQueue<Throwable>();
+        var workers = new Thread[threads];
+        for (int t = 0; t < threads; t++) {
+            int id = t;
+            workers[t] = new Thread(() -> {
+                try {
+                    barrier.await();
+                    for (int iter = 0; iter < 50; iter++) {
+                        try (var writer = NativeRequestWriter.borrow()) {
+                            writer.value(id);
+                            writer.value((long) id * 1000L + iter);
+                            writer.value("payload-" + id + "-" + iter);
+                            var buf = ByteBuffer.wrap(writer.bytes(), 0, writer.length());
+                            assertEquals(1, buf.get());
+                            assertEquals(id, buf.getInt());
+                            assertEquals(1, buf.get());
+                            assertEquals((long) id * 1000L + iter, buf.getLong());
+                            assertEquals(1, buf.get());
+                            String expected = "payload-" + id + "-" + iter;
+                            assertEquals(expected.length(), buf.getInt());
+                            for (int c = 0; c < expected.length(); c++) {
+                                assertEquals(expected.charAt(c), buf.getChar());
+                            }
+                            assertFalse(buf.hasRemaining());
+                        }
+                    }
+                } catch (Throwable failure) {
+                    errors.add(failure);
+                }
+            });
+            workers[t].start();
+        }
+        for (Thread worker : workers) worker.join();
+        assertTrue(errors.isEmpty(), () -> "Unexpected errors: " + errors);
+    }
 }

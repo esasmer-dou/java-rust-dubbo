@@ -16,6 +16,14 @@ public interface NativeServiceContract<T> {
     Object readResult(int methodId, Hessian2Input input);
     void writeResult(int methodId, Hessian2Output output, Object result);
 
+    /**
+     * Optional generated fast path avoiding {@code Object[]} and primitive boxing when no
+     * decorator or concurrency gate intercepts invocation. Returns {@code -1} if unsupported.
+     */
+    default int dispatchDirect(int methodId, T target, Hessian2Input input, Hessian2Output output) {
+        return -1;
+    }
+
     record Method(int id, String name, String descriptor, Class<?>[] parameterTypes) {
         public Method {
             if (id < 1 || name == null || name.isBlank() || name.length() > 128

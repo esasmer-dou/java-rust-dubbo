@@ -115,6 +115,10 @@ public final class NativeProviderFactory {
                 var binding = prepared.binding();
                 if (methodId < 1 || methodId > binding.methods.size()) throw new DubboCodecException("Unknown method id");
                 context.input.attach(request, length, options.maxCollectionItems());
+                if (prepared.directFastPath()) {
+                    int directLength = prepared.dispatchDirect(methodId, context.input, context.output);
+                    if (directLength >= 0) return directLength;
+                }
                 Object[] arguments = binding.contract.readArguments(methodId, context.input);
                 if (context.input.remaining() != 0) throw new DubboCodecException("Trailing argument bytes");
                 var method = binding.methods.get(methodId - 1);
@@ -142,10 +146,14 @@ public final class NativeProviderFactory {
         }
 
         private Context borrowContext() {
-            // Each slot gets one CAS attempt: fixed work, no blocking lock, spin or wait.
-            for (int i = 0; i < contexts.length(); i++) {
-                Context context = contexts.get(i);
-                if (context != null && contexts.compareAndSet(i, context, null)) return context;
+            // Thread-hashed start spreads CAS across worker slots instead of herding onto slot 0.
+            int len = contexts.length();
+            int start = (int) (Thread.currentThread().threadId() & 0x7fffffffL) % len;
+            for (int i = 0; i < len; i++) {
+                int slot = start + i;
+                if (slot >= len) slot -= len;
+                Context context = contexts.get(slot);
+                if (context != null && contexts.compareAndSet(slot, context, null)) return context;
             }
             return null;
         }

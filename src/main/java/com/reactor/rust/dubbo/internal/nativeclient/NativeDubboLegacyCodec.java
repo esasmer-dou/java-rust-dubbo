@@ -47,7 +47,12 @@ public final class NativeDubboLegacyCodec {
     public static NativeDubboCodec.EncodedRequest borrowRequest(Object plan, Object[] args, int timeoutMs) {
         if (plan instanceof ScopedPlan scoped) {
             return NativeDubboCodec.encodeBorrowedRequest(
-                    scoped.method, args, timeoutMs, scoped.factory, scoped.encodedHeader);
+                    scoped.method,
+                    args,
+                    timeoutMs,
+                    scoped.factory,
+                    scoped.encodedHeader,
+                    scoped.encodedAttachments(timeoutMs));
         }
         return NativeDubboCodec.encodeBorrowedRequest((NativeDubboCodec.MethodPlan) plan, args, timeoutMs);
     }
@@ -59,8 +64,33 @@ public final class NativeDubboLegacyCodec {
         return NativeDubboCodec.decodeResponse(body, (NativeDubboCodec.MethodPlan) plan);
     }
 
-    // A live call plan, not a process cache, owns serializer metadata and pre-encoded header bytes.
-    private record ScopedPlan(NativeDubboCodec.MethodPlan method,
-            com.alibaba.com.caucho.hessian.io.SerializerFactory factory,
-            byte[] encodedHeader) {}
+    // A live call plan, not a process cache, owns serializer metadata, pre-encoded header, and
+    // pre-encoded attachment bytes for its active timeout.
+    private static final class ScopedPlan {
+        private final NativeDubboCodec.MethodPlan method;
+        private final com.alibaba.com.caucho.hessian.io.SerializerFactory factory;
+        private final byte[] encodedHeader;
+        private volatile CachedAttachments cachedAttachments;
+
+        private ScopedPlan(
+                NativeDubboCodec.MethodPlan method,
+                com.alibaba.com.caucho.hessian.io.SerializerFactory factory,
+                byte[] encodedHeader) {
+            this.method = method;
+            this.factory = factory;
+            this.encodedHeader = encodedHeader;
+        }
+
+        private byte[] encodedAttachments(int timeoutMs) {
+            CachedAttachments cached = cachedAttachments;
+            if (cached != null && cached.timeoutMs == timeoutMs) {
+                return cached.bytes;
+            }
+            byte[] encoded = NativeDubboCodec.preencodeAttachments(method, timeoutMs);
+            cachedAttachments = new CachedAttachments(timeoutMs, encoded);
+            return encoded;
+        }
+
+        private record CachedAttachments(int timeoutMs, byte[] bytes) {}
+    }
 }
