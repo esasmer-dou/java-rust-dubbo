@@ -219,14 +219,18 @@ public final class NativeProviderProcessor extends AbstractProcessor {
                 if(e.getKind()==ElementKind.ENUM) { emitEnum(s,e,id); continue; }
                 var fields=e.getRecordComponents();
                 line(s,"private static final String[] F"+id+"=new String[]{"+String.join(",",fields.stream().map(f->quote(f.getSimpleName().toString())).toList())+"};");
-                line(s,"private static "+t+" read"+id+"(Hessian2Input in) { if(in.readNull())return null; if(in.isReference())return ("+t+")in.readReference(); int ref=in.referenceCount(); String[] fs=in.readObjectFields("+quote(binary(e))+"); if(fs.length!="+fields.size()+")throw new DubboCodecException(\"Schema mismatch\"); long seen=0;");
+                line(s,"private static final byte[] C"+id+"=Hessian2Output.encodeClassDefinition("+quote(binary(e))+",F"+id+");");
+                line(s,"private static "+t+" read"+id+"(Hessian2Input in) { if(in.readNull())return null; if(in.isReference())return ("+t+")in.readReference(); int ref=in.referenceCount(); if(in.readCanonicalObject("+quote(binary(e))+",C"+id+",F"+id+")) {");
+                for(int i=0;i<fields.size();i++) { var f=fields.get(i); line(s,f.asType()+" v"+i+"="+read(f.asType())+";"); }
+                line(s,"return in.completeReference(ref,new "+t+"("+String.join(",",java.util.stream.IntStream.range(0,fields.size()).mapToObj(i->"v"+i).toList())+")); } return read"+id+"_slow(in,ref,in.lastObjectFields()); }");
+                line(s,"private static "+t+" read"+id+"_slow(Hessian2Input in,int ref,String[] fs) { if(fs.length!="+fields.size()+")throw new DubboCodecException(\"Schema mismatch\"); long seen=0;");
                 for(int i=0;i<fields.size();i++) { var f=fields.get(i); line(s,f.asType()+" v"+i+"="+defaultValue(f.asType())+";"); }
                 line(s,"for(String f:fs) { switch(f) {");
                 for(int i=0;i<fields.size();i++) {var f=fields.get(i);long bit=1L<<i;line(s,"case "+quote(f.getSimpleName().toString())+" -> { if((seen&"+bit+"L)!=0)throw new DubboCodecException(\"Duplicate field\");seen|="+bit+"L;v"+i+"="+read(f.asType())+"; }");}
                 line(s,"default -> throw new DubboCodecException(\"Unknown record field\"); } }");
                 long mask=fields.size()==64?-1L:(1L<<fields.size())-1;
                 line(s,"if(seen!="+mask+"L)throw new DubboCodecException(\"Missing record field\");return in.completeReference(ref,new "+t+"("+String.join(",",java.util.stream.IntStream.range(0,fields.size()).mapToObj(i->"v"+i).toList())+")); }");
-                line(s,"private static void write"+id+"(Hessian2Output out,"+t+" value) { if(value==null){out.writeNull();return;}out.writeObjectStart("+quote(binary(e))+",F"+id+");");
+                line(s,"private static void write"+id+"(Hessian2Output out,"+t+" value) { if(value==null){out.writeNull();return;}out.writeObjectStart("+quote(binary(e))+",F"+id+",C"+id+");");
                 for(var f:fields)line(s,write(f.asType(),"value."+f.getSimpleName()+"()"));
                 line(s,"}");
             }

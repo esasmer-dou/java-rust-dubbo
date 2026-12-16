@@ -1,6 +1,6 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>
   <groupId>com.reactor</groupId><artifactId>java-rust-dubbo-native-provider</artifactId><version>0.14.2</version>
-  <properties><maven.compiler.release>21</maven.compiler.release><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding><reactor.native.provider.runtime.version>0.8.1</reactor.native.provider.runtime.version></properties>
+  <properties><maven.compiler.release>21</maven.compiler.release><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding><reactor.native.provider.runtime.version>0.13.0</reactor.native.provider.runtime.version></properties>
   <dependencies>
     <dependency><groupId>com.reactor</groupId><artifactId>java-rust-dubbo</artifactId><version>0.14.2</version>
       <exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions>
