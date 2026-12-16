@@ -32,7 +32,7 @@ public final class NativeProviderBinding<T> {
         ProviderMethodDispatcher<T> dispatcher = Objects.requireNonNull(contract.dispatcher(), "generated dispatcher");
         if (decorator != null) dispatcher = Objects.requireNonNull(decorator.decorate(contract.serviceType(), dispatcher), "decorated dispatcher");
         ProviderConcurrencyGate gate = ProviderConcurrencyGate.forService(contract.serviceType(), limits);
-        return new Prepared<>(this, dispatcher, gate, decorator == null && gate.isUnbounded());
+        return new Prepared<>(this, dispatcher, gate, decorator == null);
     }
 
     record Prepared<T>(NativeProviderBinding<T> binding, ProviderMethodDispatcher<T> dispatcher,

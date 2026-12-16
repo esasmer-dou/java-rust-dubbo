@@ -116,7 +116,19 @@ public final class NativeProviderFactory {
                 if (methodId < 1 || methodId > binding.methods.size()) throw new DubboCodecException("Unknown method id");
                 context.input.attach(request, length, options.maxCollectionItems());
                 if (prepared.directFastPath()) {
-                    int directLength = prepared.dispatchDirect(methodId, context.input, context.output);
+                    var gate = prepared.gate();
+                    int directLength;
+                    if (gate.isUnbounded()) {
+                        directLength = prepared.dispatchDirect(methodId, context.input, context.output);
+                    } else {
+                        var method = binding.methods.get(methodId - 1);
+                        var permit = gate.acquireOrReject(method.name());
+                        try {
+                            directLength = prepared.dispatchDirect(methodId, context.input, context.output);
+                        } finally {
+                            gate.release(permit);
+                        }
+                    }
                     if (directLength >= 0) return directLength;
                 }
                 Object[] arguments = binding.contract.readArguments(methodId, context.input);
