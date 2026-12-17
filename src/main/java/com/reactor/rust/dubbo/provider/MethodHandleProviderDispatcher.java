@@ -51,6 +51,13 @@ final class MethodHandleProviderDispatcher<T> implements ProviderMethodDispatche
             throw new NoSuchMethodException(serviceName + "." + methodName);
         }
         Class<?>[] actualTypes = parameterTypes == null ? NO_PARAMETER_TYPES : parameterTypes;
+        if (candidates.length == 1) {
+            MethodPlan candidate = candidates[0];
+            if (candidate.hasParameters(actualTypes)) {
+                return candidate.invoke(arguments == null ? NO_ARGUMENTS : arguments);
+            }
+            throw new NoSuchMethodException(serviceName + "." + methodName + Arrays.toString(actualTypes));
+        }
         for (MethodPlan candidate : candidates) {
             if (candidate.hasParameters(actualTypes)) {
                 return candidate.invoke(arguments == null ? NO_ARGUMENTS : arguments);
@@ -90,7 +97,25 @@ final class MethodHandleProviderDispatcher<T> implements ProviderMethodDispatche
         }
 
         boolean hasParameters(Class<?>[] actualTypes) {
-            return Arrays.equals(parameterTypes, actualTypes);
+            int len = parameterTypes.length;
+            if (actualTypes.length != len) {
+                return false;
+            }
+            if (len == 0) {
+                return true;
+            }
+            if (len == 1) {
+                return parameterTypes[0] == actualTypes[0];
+            }
+            if (len == 2) {
+                return parameterTypes[0] == actualTypes[0] && parameterTypes[1] == actualTypes[1];
+            }
+            for (int i = 0; i < len; i++) {
+                if (parameterTypes[i] != actualTypes[i]) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         Object invoke(Object[] arguments) throws Throwable {
