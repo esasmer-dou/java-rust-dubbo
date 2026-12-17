@@ -15,6 +15,16 @@ on:
         required: true
         default: false
         type: boolean
+      native_provider_only:
+        description: "Publish only optional native-provider modules (codegen + runtime)"
+        required: false
+        default: false
+        type: boolean
+      source_ref:
+        description: "Optional git ref for workflow_dispatch; defaults to v<version> tag"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: write
@@ -51,8 +61,13 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' }}
         shell: bash
         run: |
-          git fetch --force --tags
-          git checkout --detach "v${{ steps.version.outputs.version }}"
+          if [ -n "${{ inputs.source_ref }}" ]; then
+            git fetch --force origin "${{ inputs.source_ref }}"
+            git checkout --detach FETCH_HEAD
+          else
+            git fetch --force --tags
+            git checkout --detach "v${{ steps.version.outputs.version }}"
+          fi
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -77,6 +92,7 @@ jobs:
           mvn -B -ntp -f rust-java-rest-dependency/platform/jdbc/pom.xml -DskipTests install
 
       - name: Test
+        if: ${{ !inputs.native_provider_only }}
         # Same JVM option as the POM's surefire argLine, also for tags cut before that POM change:
         # HotSpot must clear Hessian's soft-referenced class-loader caches at GC for the unloading test.
         run: mvn -B test "-DargLine=-XX:SoftRefLRUPolicyMSPerMB=0"
@@ -109,6 +125,7 @@ jobs:
           exit 1
 
       - name: Publish Maven package
+        if: ${{ !inputs.native_provider_only }}
         run: >-
           mvn -B -ntp -DskipTests
           -DretryFailedDeploymentCount=5
@@ -116,7 +133,43 @@ jobs:
           -Dmaven.wagon.http.retryHandler.count=5
           deploy
 
+      - name: Install core java-rust-dubbo locally for native-provider modules
+        run: mvn -B -ntp -DskipTests install
+
+      - name: Install aligned Spring Boot Dubbo runtime locally
+        shell: bash
+        run: |
+          set -euo pipefail
+          SB_VER="$(mvn -q -f native-provider/pom.xml help:evaluate -Dexpression=reactor.native.provider.runtime.version -DforceStdout)"
+          echo "Aligned java-rust-dubbo-runtime version: $SB_VER"
+          git clone --depth 1 --branch "v${SB_VER}" https://github.com/esasmer-dou/java-rust-dubbo-spring-boot.git aligned-spring-dubbo
+          mvn -B -ntp -f aligned-spring-dubbo/pom.xml -pl java-rust-dubbo-runtime -am -DskipTests install
+          rm -rf aligned-spring-dubbo
+
+      - name: Verify and publish optional native-provider modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          CG_VER="$(mvn -q -f native-provider-codegen/pom.xml help:evaluate -Dexpression=project.version -DforceStdout)"
+          NP_VER="$(mvn -q -f native-provider/pom.xml help:evaluate -Dexpression=project.version -DforceStdout)"
+          test "$VERSION" = "$CG_VER"
+          test "$VERSION" = "$NP_VER"
+          mvn -B -ntp -f native-provider-codegen/pom.xml -Dmaven.test.skip=true \
+            -DretryFailedDeploymentCount=5 \
+            -Daether.connector.basic.threads=1 \
+            -Dmaven.wagon.http.retryHandler.count=5 \
+            -DaltDeploymentRepository=github::default::https://maven.pkg.github.com/esasmer-dou/java-rust-dubbo \
+            clean deploy
+          mvn -B -ntp -f native-provider/pom.xml -Dmaven.test.skip=true \
+            -DretryFailedDeploymentCount=5 \
+            -Daether.connector.basic.threads=1 \
+            -Dmaven.wagon.http.retryHandler.count=5 \
+            -DaltDeploymentRepository=github::default::https://maven.pkg.github.com/esasmer-dou/java-rust-dubbo \
+            clean deploy
+
       - name: Prepare release assets
+        if: ${{ !inputs.native_provider_only }}
         shell: bash
         run: |
           VERSION="${{ steps.version.outputs.version }}"
@@ -128,6 +181,7 @@ jobs:
           (cd release-assets && sha256sum * > SHA256SUMS)
 
       - name: Create GitHub release
+        if: ${{ !inputs.native_provider_only }}
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           name: v${{ steps.version.outputs.version }}
