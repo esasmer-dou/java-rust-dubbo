@@ -530,6 +530,99 @@ public final class NativeDubboBridge {
             int clientId, String serviceName, String group, String version, String methodName,
             int kind, long value, int timeoutMs, long callbackId);
 
+    static int tryRegisterMethodTemplate(
+            int clientId,
+            String serviceName,
+            String group,
+            String version,
+            String methodName,
+            String descriptor,
+            int timeoutMs) {
+        try {
+            return nativeRegisterMethodTemplate(
+                    clientId, serviceName, group, version, methodName, descriptor, timeoutMs);
+        } catch (UnsatisfiedLinkError | DubboConsumerException fallback) {
+            return -1;
+        }
+    }
+
+    static CompletableFuture<NativeResponseHandle> invokeTemplateNoArgsNativeJsonAsync(
+            int clientId, int templateId, int timeoutMs) {
+        var pending = PENDING.beginNativeResponse(clientId);
+        try {
+            boolean accepted = nativeInvokeTemplateNoArgsNativeJsonAsync(
+                    clientId, templateId, pending.callbackId());
+            if (!accepted) PENDING.rejected(pending, "Native Dubbo async queue rejected the call");
+            else PENDING.accepted(pending, timeoutMs);
+        } catch (RuntimeException | LinkageError error) {
+            PENDING.rejected(pending, error);
+        }
+        return pending.future();
+    }
+
+    static CompletableFuture<NativeResponseHandle> invokeTemplatePrimitiveArgNativeJsonAsync(
+            int clientId, int templateId, int kind, long value, int timeoutMs) {
+        var pending = PENDING.beginNativeResponse(clientId);
+        try {
+            boolean accepted = nativeInvokeTemplatePrimitiveArgNativeJsonAsync(
+                    clientId, templateId, kind, value, pending.callbackId());
+            if (!accepted) PENDING.rejected(pending, "Native Dubbo async queue rejected the call");
+            else PENDING.accepted(pending, timeoutMs);
+        } catch (RuntimeException | LinkageError error) {
+            PENDING.rejected(pending, error);
+        }
+        return pending.future();
+    }
+
+    static CompletableFuture<NativeResponseHandle> invokeTemplateByteArrayArgNativeJsonAsync(
+            int clientId, int templateId, byte[] arg0, int timeoutMs) {
+        var pending = PENDING.beginNativeResponse(clientId);
+        try {
+            boolean accepted = nativeInvokeTemplateByteArrayArgNativeJsonAsync(
+                    clientId, templateId, arg0, pending.callbackId());
+            if (!accepted) PENDING.rejected(pending, "Native Dubbo async queue rejected the call");
+            else PENDING.accepted(pending, timeoutMs);
+        } catch (RuntimeException | LinkageError error) {
+            PENDING.rejected(pending, error);
+        }
+        return pending.future();
+    }
+
+    static CompletableFuture<NativeResponseHandle> invokeTemplateLongByteArrayArgsNativeJsonAsync(
+            int clientId, int templateId, long arg0, byte[] arg1, int timeoutMs) {
+        var pending = PENDING.beginNativeResponse(clientId);
+        try {
+            boolean accepted = nativeInvokeTemplateLongByteArrayArgsNativeJsonAsync(
+                    clientId, templateId, arg0, arg1, pending.callbackId());
+            if (!accepted) PENDING.rejected(pending, "Native Dubbo async queue rejected the call");
+            else PENDING.accepted(pending, timeoutMs);
+        } catch (RuntimeException | LinkageError error) {
+            PENDING.rejected(pending, error);
+        }
+        return pending.future();
+    }
+
+    private static native int nativeRegisterMethodTemplate(
+            int clientId,
+            String serviceName,
+            String group,
+            String version,
+            String methodName,
+            String descriptor,
+            int timeoutMs);
+
+    private static native boolean nativeInvokeTemplateNoArgsNativeJsonAsync(
+            int clientId, int templateId, long callbackId);
+
+    private static native boolean nativeInvokeTemplatePrimitiveArgNativeJsonAsync(
+            int clientId, int templateId, int kind, long value, long callbackId);
+
+    private static native boolean nativeInvokeTemplateByteArrayArgNativeJsonAsync(
+            int clientId, int templateId, byte[] arg0, long callbackId);
+
+    private static native boolean nativeInvokeTemplateLongByteArrayArgsNativeJsonAsync(
+            int clientId, int templateId, long arg0, byte[] arg1, long callbackId);
+
     private static native void nativeCloseClient(int clientId);
 
     private static native String nativeMetricsJson();

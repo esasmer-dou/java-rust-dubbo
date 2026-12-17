@@ -38,6 +38,7 @@ public final class NativeDubboMethodInvoker<R> {
     private volatile LegacyDecodeExecutor ownedLegacyDecodeExecutor;
     private volatile CompiledSchema nativeJsonSchema;
     private volatile CompiledRequestPlan nativeRequestPlan;
+    private volatile int methodTemplateId;
     private record CompiledSchema(String text, int id) {}
     private record CompiledRequestPlan(String input, String output, int id) {}
 
@@ -137,6 +138,10 @@ public final class NativeDubboMethodInvoker<R> {
             return CompletableFuture.failedFuture(new DubboConsumerException(
                     "Native JSON response handle is supported only for no-arg byte[] Dubbo methods"));
         }
+        int tid = resolveMethodTemplateId("");
+        if (tid > 0) {
+            return NativeDubboBridge.invokeTemplateNoArgsNativeJsonAsync(clientId, tid, timeoutMs);
+        }
         return NativeDubboBridge.invokeByteArrayNoArgsNativeJsonAsync(
                 clientId,
                 serviceName,
@@ -153,6 +158,10 @@ public final class NativeDubboMethodInvoker<R> {
         if (!nativeByteArrayArg) {
             return CompletableFuture.failedFuture(new DubboConsumerException(
                     "Native JSON response handle with byte[] arg is supported only for byte[] -> byte[] Dubbo methods"));
+        }
+        int tid = resolveMethodTemplateId("[B");
+        if (tid > 0) {
+            return NativeDubboBridge.invokeTemplateByteArrayArgNativeJsonAsync(clientId, tid, arg0, timeoutMs);
         }
         return NativeDubboBridge.invokeByteArrayArgNativeJsonAsync(
                 clientId,
@@ -171,6 +180,11 @@ public final class NativeDubboMethodInvoker<R> {
         if (!nativeLongByteArrayArgs) {
             return CompletableFuture.failedFuture(new DubboConsumerException(
                     "Native JSON response handle with long, byte[] args is supported only for long, byte[] -> byte[] Dubbo methods"));
+        }
+        int tid = resolveMethodTemplateId("J[B");
+        if (tid > 0) {
+            return NativeDubboBridge.invokeTemplateLongByteArrayArgsNativeJsonAsync(
+                    clientId, tid, arg0, arg1, timeoutMs);
         }
         return NativeDubboBridge.invokeLongByteArrayArgsNativeJsonAsync(
                 clientId,
@@ -203,8 +217,31 @@ public final class NativeDubboMethodInvoker<R> {
             return CompletableFuture.failedFuture(new DubboConsumerException(
                     "Native JSON response handle requires the exact declared " + type.getName() + " -> byte[] shape"));
         }
+        String descriptor = kind == 1 ? "I" : (kind == 2 ? "J" : "Z");
+        int tid = resolveMethodTemplateId(descriptor);
+        if (tid > 0) {
+            return NativeDubboBridge.invokeTemplatePrimitiveArgNativeJsonAsync(
+                    clientId, tid, kind, value, timeoutMs);
+        }
         return NativeDubboBridge.invokePrimitiveArgNativeJsonAsync(
                 clientId, serviceName, group, version, methodName, kind, value, timeoutMs);
+    }
+
+    private int resolveMethodTemplateId(String descriptor) {
+        int current = methodTemplateId;
+        if (current != 0) {
+            return current;
+        }
+        synchronized (this) {
+            current = methodTemplateId;
+            if (current == 0) {
+                int registered = NativeDubboBridge.tryRegisterMethodTemplate(
+                        clientId, serviceName, group, version, methodName, descriptor, timeoutMs);
+                current = registered > 0 ? registered : -1;
+                methodTemplateId = current;
+            }
+            return current;
+        }
     }
 
     private R invokeWithArgs(Object[] args) {
