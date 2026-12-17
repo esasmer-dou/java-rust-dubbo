@@ -10,11 +10,19 @@
     <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.11.4</version><scope>test</scope></dependency>
     <dependency><groupId>org.apache.dubbo</groupId><artifactId>hessian-lite</artifactId><version>4.0.3</version><scope>test</scope></dependency>
     <dependency><groupId>org.apache.dubbo</groupId><artifactId>dubbo</artifactId><version>3.3.0-beta.4</version><scope>test</scope></dependency>
-    <dependency><groupId>com.reactor.sample</groupId><artifactId>rest-sample-utility</artifactId><version>0.5.2</version><scope>test</scope></dependency>
     <dependency><groupId>com.reactor</groupId><artifactId>rust-java-rest</artifactId><version>4.16.0</version><classifier>core-runtime</classifier><scope>test</scope>
       <exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions>
     </dependency>
   </dependencies>
+  <profiles>
+    <profile>
+      <id>private-sample-tests</id>
+      <activation><property><name>!skipPrivateTestDeps</name></property></activation>
+      <dependencies>
+        <dependency><groupId>com.reactor.sample</groupId><artifactId>rest-sample-utility</artifactId><version>0.5.2</version><scope>test</scope></dependency>
+      </dependencies>
+    </profile>
+  </profiles>
   <build><plugins>
     <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version>
       <configuration><proc>none</proc></configuration>

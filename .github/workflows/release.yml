@@ -155,18 +155,30 @@ jobs:
           NP_VER="$(mvn -q -f native-provider/pom.xml help:evaluate -Dexpression=project.version -DforceStdout)"
           test "$VERSION" = "$CG_VER"
           test "$VERSION" = "$NP_VER"
-          mvn -B -ntp -f native-provider-codegen/pom.xml -Dmaven.test.skip=true \
-            -DretryFailedDeploymentCount=5 \
-            -Daether.connector.basic.threads=1 \
-            -Dmaven.wagon.http.retryHandler.count=5 \
-            -DaltDeploymentRepository=github::default::https://maven.pkg.github.com/esasmer-dou/java-rust-dubbo \
-            clean deploy
-          mvn -B -ntp -f native-provider/pom.xml -Dmaven.test.skip=true \
-            -DretryFailedDeploymentCount=5 \
-            -Daether.connector.basic.threads=1 \
-            -Dmaven.wagon.http.retryHandler.count=5 \
-            -DaltDeploymentRepository=github::default::https://maven.pkg.github.com/esasmer-dou/java-rust-dubbo \
-            clean deploy
+          BASE="https://maven.pkg.github.com/esasmer-dou/java-rust-dubbo/com/reactor"
+          CG_STATUS="$(curl --location --silent --output /dev/null --write-out '%{http_code}' --user "${GITHUB_ACTOR}:${GITHUB_TOKEN}" "${BASE}/java-rust-dubbo-native-provider-codegen/${VERSION}/java-rust-dubbo-native-provider-codegen-${VERSION}.pom")"
+          if [ "$CG_STATUS" = "200" ]; then
+            echo "java-rust-dubbo-native-provider-codegen:${VERSION} already published; installing locally only."
+            mvn -B -ntp -f native-provider-codegen/pom.xml -Dmaven.test.skip=true clean install
+          else
+            mvn -B -ntp -f native-provider-codegen/pom.xml -Dmaven.test.skip=true \
+              -DretryFailedDeploymentCount=5 \
+              -Daether.connector.basic.threads=1 \
+              -Dmaven.wagon.http.retryHandler.count=5 \
+              -DaltDeploymentRepository=github::https://maven.pkg.github.com/esasmer-dou/java-rust-dubbo \
+              clean deploy
+          fi
+          NP_STATUS="$(curl --location --silent --output /dev/null --write-out '%{http_code}' --user "${GITHUB_ACTOR}:${GITHUB_TOKEN}" "${BASE}/java-rust-dubbo-native-provider/${VERSION}/java-rust-dubbo-native-provider-${VERSION}.pom")"
+          if [ "$NP_STATUS" = "200" ]; then
+            echo "java-rust-dubbo-native-provider:${VERSION} already published; skipping."
+          else
+            mvn -B -ntp -f native-provider/pom.xml -DskipPrivateTestDeps -Dmaven.test.skip=true \
+              -DretryFailedDeploymentCount=5 \
+              -Daether.connector.basic.threads=1 \
+              -Dmaven.wagon.http.retryHandler.count=5 \
+              -DaltDeploymentRepository=github::https://maven.pkg.github.com/esasmer-dou/java-rust-dubbo \
+              clean deploy
+          fi
 
       - name: Prepare release assets
         if: ${{ !inputs.native_provider_only }}
