@@ -1,24 +1,17 @@
 # java-rust-dubbo 0.8.1
 
-[English](RELEASE_NOTES_v0.8.1.md) | [Türkçe](RELEASE_NOTES_v0.8.1.tr.md)
+## English
 
-Plain low-overhead providers intentionally bypass the Apache Dubbo filter chain.
-Adding an SPI telemetry filter therefore does not observe their calls.
+Adds an explicit startup hook for observing low-overhead native providers without restoring the Dubbo filter chain.
 
-Use the explicit startup-only `ModuleContext.decorateDispatchers(ProviderDispatcherDecorator)` hook
-when a provider needs observation. Configure it before declaring services. It wraps each selected
-dispatcher once; it does not restore all filters, add a proxy, or create an executor.
-Without a decorator, the existing dispatcher/export path is unchanged.
+- **Dispatcher Observation:** Adds `ModuleContext.decorateDispatchers(ProviderDispatcherDecorator)` for Glowroot 0.7.0.
+- **Cleanup & Alignment:** Extends partial startup cleanup to `Error`; Java-only patch for REST 4.7.0 and Dubbo ABI 7.
 
-```java
-context.decorateDispatchers(myExplicitDecorator);
-FullProviderModule.INSTANCE.configure(context);
-```
+---
 
-The sample provider 0.7.1 shows bounded sync/async completion observation with Glowroot 0.7.0.
-Java business logic, service arguments/results, transport limits and timeout behavior stay unchanged.
-Partial startup cleanup also covers an Error thrown during export/decoration.
+## Türkçe
 
-Use REST 4.7.0. Native Dubbo ABI remains 7; no new DLL/SO build is needed for this Java-only hook.
-Platform BOM 4.7.0 still selects Dubbo 0.8.0. Specify 0.8.1 explicitly in providers that use this new hook.
-This patch does not claim a throughput or RSS improvement. Existing 0.8.0 measured exceptions remain documented.
+Apache Dubbo filtre zincirini açmadan düşük yüklü native provider'ları izlemek için açık bir başlangıç kancası ekler.
+
+- **Yönlendirici Gözlemi:** Sınırlı telemetri (Glowroot 0.7.0) için `ModuleContext.decorateDispatchers` kancası eklendi.
+- **Temizlik ve Uyum:** Başlangıç temizliği `Error` durumlarını kapsar; REST 4.7.0 ve Dubbo ABI 7 uyumlu Java yamasıdır.

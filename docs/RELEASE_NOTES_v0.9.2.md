@@ -1,23 +1,17 @@
-# 0.9.2: Completion Queue Ownership
+# java-rust-dubbo 0.9.2
 
-[English](RELEASE_NOTES_v0.9.2.md) | [Turkish](RELEASE_NOTES_v0.9.2.tr.md)
+## English
 
-Use `com.reactor:java-rust-dubbo:0.9.2` with REST/platform `4.8.2`.
-Java business interfaces, provider selection and all admission limits stay the
-same. Dubbo ABI remains 7; Spring Dubbo's independent ABI remains 3.
+Refines completion queue slot ownership so callbacks initiating nested RPCs never contend for their own slot.
 
-The shared Rust runtime releases a completion queue slot when the result is
-dequeued, before invoking Java. It retains the response-body permit throughout
-the callback. A callback starting its next RPC no longer competes for the queue
-slot of its own dequeued result. Queue capacity and bounded body memory remain
-enforced. Rejection messages distinguish the completion queue, async workers
-and endpoint request queue.
+- **Queue Slot Ownership:** Releases completion slot on dequeue before calling Java while holding body permit for callback.
+- **Backpressure & Compat:** Adds distinct queue/worker rejection messages; pairs with REST 4.8.2 (Dubbo ABI 7, Spring 3).
 
-Install the coordinated REST native file as well as the JAR if your deployment
-uses an explicit native path. A Java-only update does not replace that file.
-Keep application callbacks short; use the documented explicit executor for
-blocking business continuations rather than expanding a global queue.
+---
 
-This release does not change the default consumer into an Apache Dubbo/Netty
-runtime. The experimental native-provider modules stay optional and separate.
-Existing interface-level and method-level limits remain in force.
+## Türkçe
+
+Tamamlama kuyruğu yuva sahipliğini iyileştirerek iç içe RPC başlatan callback'lerin kendi yuvalarıyla yarışmasını önler.
+
+- **Kuyruk Yuva Sahipliği:** Yuva Java çağrılmadan kuyruktan çıkışta bırakılır; yanıt gövdesi izni callback süresince korunur.
+- **Geri Basınç Yönetimi:** Kuyruk, worker ve uç nokta için ayrı ret mesajları eklendi; REST 4.8.2 (Dubbo ABI 7) uyumludur.

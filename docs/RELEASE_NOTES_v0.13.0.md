@@ -1,11 +1,19 @@
-# Java-Rust Dubbo 0.13.0
+# java-rust-dubbo 0.13.0
 
-[English](RELEASE_NOTES_v0.13.0.md) | [Türkçe](RELEASE_NOTES_v0.13.0.tr.md)
+## English
 
-Delivers major throughput, latency, and memory efficiency gains across the Rust Dubbo transport, Java serialization codec, and direct provider dispatch paths.
+Delivers major throughput, latency, and memory gains across Rust Dubbo transport, Java codec, and provider dispatch.
 
-### Highlights
-- **Runtime & Transcoding:** Scaled completion body concurrency permits (default `32` vs. `4`) with a non-blocking fast path, persistent JNI worker attachment, and zero-allocation Hessian-to-JSON transcoding using per-class cached field ordering and 4 KiB stack-packed buffers.
-- **Codec & Provider Dispatch:** Replaced synchronized codec streams with reusable worker-local buffers, expanded thread-hashed writer pooling to 16 slots, and added backwards-compatible zero-boxing direct provider dispatch.
-- **Performance:** Verified on OpenJ9 21 (16-concurrency, 0 errors) with **+93.70% RPS** (`2,231 -> 4,323`), **-25.69% p99 latency** (`8.19 -> 6.06 ms`), **-45.65% CPU/req**, **-0.32 MiB** steady RSS, and **-48.35 MiB** lifetime peak RSS.
-- **Compatibility:** Aligns `com.reactor:java-rust-dubbo:0.13.0` and `native-provider` (`0.13.0`) with REST/platform `4.13.0`; Dubbo JNI ABI `7` and Spring Dubbo ABI `3` remain unchanged.
+- **Runtime & Codec:** Scales completion permits (4->32), adds persistent JNI attach, zero-alloc transcode, 16-slot pool.
+- **OpenJ9 Benchmarks:** Verified at c16 (0 err): +93.70% RPS (2,231->4,323), -25.69% p99, -45.65% CPU, -48.35 MiB peak.
+- **Release Compatibility:** Aligns `0.13.0` and `native-provider` with REST 4.13.0; Dubbo ABI 7 and Spring 3 unchanged.
+
+---
+
+## Türkçe
+
+Rust Dubbo aktarımı, Java codec ve doğrudan provider yönlendirme yollarında yüksek RPS ve bellek kazanımı sunar.
+
+- **Runtime ve Codec:** Tamamlama izni 4->32 oldu; kalıcı JNI bağlantısı, sıfır tahsisli dönüştürme ve 16 yuva eklendi.
+- **OpenJ9 Ölçümleri:** 16 eşzamanlılıkta (0 hata): +%93,70 RPS (2.231->4.323), -%25,69 p99, -%45,65 CPU, -48,35 MiB tepe.
+- **Sürüm Uyumu:** `0.13.0` ve `native-provider` modüllerini REST 4.13.0 ile hizalar; Dubbo ABI 7 ve Spring 3 değişmedi.

@@ -1,35 +1,19 @@
 # java-rust-dubbo 0.3.0
 
-`0.3.0` reduces application boilerplate and hardens provider, registry and native consumer
-lifecycle behavior. Java still owns business services; Rust remains the minimal Dubbo data plane
-for native consumer profiles.
+## English
 
-## What's New
+`java-rust-dubbo` 0.3.0 cuts boilerplate and hardens provider, registry, and consumer lifecycle stability.
 
-- Added `DubboApplicationProperties` with JVM, environment and external-overlay precedence.
-- Added `DubboProviderApplication` for declarative service registration and deterministic resource
-  shutdown.
-- Added provider-level and method-level concurrency gates with bounded admission.
-- Replaced reflective provider dispatch in the hot path with pre-resolved method handles.
-- Hardened ZooKeeper registration, reconnect, coalesced refresh and close behavior.
-- Hardened pending native invocations, timeout cleanup and legacy decode executor lifecycle.
-- Added reusable registry executors and lower-allocation single-provider/native-static paths.
+- **Declarative Lifecycle:** Adds `DubboApplicationProperties` and `DubboProviderApplication` for deterministic shutdown.
+- **Gates & Hardening:** Adds concurrency gates, method handles, ZooKeeper coalesced refresh, and leaner `native-static`.
+- **ABI Compatibility:** Preserves Dubbo native ABI 5, existing property keys, and consumer/provider interfaces.
 
-## Dependency
+---
 
-```xml
-<dependency>
-  <groupId>com.reactor</groupId>
-  <artifactId>java-rust-dubbo</artifactId>
-  <version>0.3.0</version>
-</dependency>
-```
+## Türkçe
 
-For a static native consumer with the smallest dependency surface, use the `native-static`
-classifier documented in the README.
+`java-rust-dubbo` 0.3.0, başlangıç kodlarını azaltır; provider, registry ve native consumer yaşam döngüsünü güçlendirir.
 
-## Compatibility
-
-- Existing consumer and provider interfaces remain supported.
-- Dubbo native ABI remains `5`.
-- Existing property keys remain valid; the new declarative application API is additive.
+- **Yaşam Döngüsü:** Deterministik kayıt ve kapanış için `DubboApplicationProperties` ve `DubboProviderApplication` geldi.
+- **Eşzamanlılık ve Sağlamlık:** Eşzamanlılık kapıları, metot handle'ları, ZK birleşik yenileme ve yalın `native-static` eklendi.
+- **ABI Uyumu:** Dubbo native ABI 5, mevcut özellik anahtarları ve consumer/provider arayüzleri değiştirilmeden korundu.

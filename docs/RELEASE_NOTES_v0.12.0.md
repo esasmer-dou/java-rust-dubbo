@@ -1,13 +1,17 @@
-# 0.12.0: Aligned with REST/Platform 4.12.0
+# java-rust-dubbo 0.12.0
 
-[English](RELEASE_NOTES_v0.12.0.md) | [Turkish](RELEASE_NOTES_v0.12.0.tr.md)
+## English
 
-Use `com.reactor:java-rust-dubbo:0.12.0` (and the `native-provider` modules at `0.12.0`)
-with REST/platform `4.12.0`. Dubbo JNI ABI `7` is unchanged.
+Aligns `java-rust-dubbo` and `native-provider` 0.12.0 with the `4.12.0` REST/platform release baseline.
 
-## What Changed
+- **Platform Alignment:** Synchronizes `java-rust-dubbo` and `native-provider` dependencies with `rust-java-rest:4.12.0`.
+- **ABI Stability:** Preserves codec wire behavior, public Java APIs, and Dubbo JNI ABI 7 without breaking changes.
 
-- **REST/platform alignment:** Aligned `java-rust-dubbo` and `native-provider` modules
-  with `rust-java-rest` `4.12.0` and `rust-spring` `7e37900` (`N-04`, `N-05`, `N-03`, `N-01`).
-- **API & ABI stability:** Dubbo JNI ABI `7`, codec wire behavior, and all public Java APIs
-  are unchanged.
+---
+
+## Türkçe
+
+`java-rust-dubbo` ve `native-provider` 0.12.0 modüllerini `4.12.0` REST/platform sürüm temeliyle uyumlu hale getirir.
+
+- **Platform Hizalaması:** `java-rust-dubbo` ve `native-provider` bağımlılıklarını `rust-java-rest:4.12.0` ile eşitler.
+- **ABI Kararlılığı:** Codec iletişim davranışı, açık Java API'leri ve Dubbo JNI ABI 7 kesintisiz biçimde korunur.

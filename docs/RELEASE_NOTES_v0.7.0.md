@@ -1,35 +1,19 @@
 # java-rust-dubbo 0.7.0
 
-`0.7.0` aligns native Dubbo consumers with `rust-java-rest:4.2.0` and makes optional client surfaces
-declarative at build time.
+## English
 
-## What Is New
+Makes optional native Dubbo client surfaces declarative at build time and aligns with `rust-java-rest:4.2.0`.
 
-- `@EnableNativeDubboClients(staticOnly = true)` creates a transport that rejects accidental
-  ZooKeeper discovery configuration.
-- `@GenerateNativeDubboClient` can conditionally register a generated client with
-  `enabledProperty`, `havingValue`, and `matchIfMissing`.
-- Runtime annotations required by generated applications remain in the normal/native-static JARs.
-- Processor implementation classes and service metadata remain isolated in the build-only
-  `codegen` JAR.
-- Generated clients continue to use one bounded native transport lifecycle without request-time
-  proxy dispatch.
+- **Static-Only Guard:** Adds `@EnableNativeDubboClients(staticOnly = true)` to reject accidental ZooKeeper configs.
+- **Conditional Codegen:** Adds `enabledProperty`, `havingValue`, `matchIfMissing`; isolates processors in `codegen` JAR.
+- **ABI Compatibility:** Pair `java-rust-dubbo:0.7.0` with `rust-java-rest:4.2.0`; REST 26, Dubbo 7, Redis 6 kept.
 
-## Aligned Dependency
+---
 
-```xml
-<dependency>
-  <groupId>com.reactor</groupId>
-  <artifactId>java-rust-dubbo</artifactId>
-  <version>0.7.0</version>
-</dependency>
-```
+## Türkçe
 
-Use `rust-java-rest:4.2.0`. Native Dubbo ABI remains `7`; the shared runtime carries REST ABI `26`
-and Redis ABI `6`.
+İsteğe bağlı native Dubbo istemci tanımlarını derlemede declarative hale getirir ve `rust-java-rest:4.2.0` ile hizalanır.
 
-## Compatibility
-
-Provider contracts, generated client method signatures, static/ZooKeeper discovery properties, and
-Java service orchestration remain compatible. Existing client declarations stay enabled unless a
-new conditional property is explicitly configured.
+- **Statik Koruma:** Yanlışlıkla yapılan ZooKeeper ayarlarını reddeden `@EnableNativeDubboClients(staticOnly = true)` eklendi.
+- **Koşullu Codegen:** `enabledProperty`, `havingValue`, `matchIfMissing` eklendi; işlemciler `codegen` JAR'ında izole edildi.
+- **ABI Uyumu:** `java-rust-dubbo:0.7.0` sürümünü `rust-java-rest:4.2.0` ile kullanın; REST 26, Dubbo 7, Redis 6 korundu.

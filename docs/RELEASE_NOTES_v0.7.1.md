@@ -1,21 +1,17 @@
 # java-rust-dubbo 0.7.1
 
-`0.7.1` aligns the native Dubbo consumer package with `rust-java-rest:4.3.0`.
+## English
 
-## User Impact
+Provides a dependency-alignment update synchronizing `com.reactor:java-rust-dubbo:0.7.1` with `rust-java-rest:4.3.0`.
 
-- Consumer interfaces, generated stubs, static discovery, ZooKeeper discovery, bulkheads, timeout
-  controls, Hessian support, and native response handles are unchanged.
-- Java handlers and business services stay in Java.
-- REST ABI remains `26`, Dubbo ABI remains `7`, and Redis ABI remains `6`.
-- Use the DLL/SO carried by the aligned `rust-java-rest:4.3.0` package.
+- **Dependency Alignment:** Syncs the Dubbo consumer package with `rust-java-rest:4.3.0` without expanding the API surface.
+- **ABI Compatibility:** Preserves stubs, discovery, bulkheads, Hessian, and REST 26, Dubbo 7, Redis 6 ABIs.
 
-```xml
-<dependency>
-  <groupId>com.reactor</groupId>
-  <artifactId>java-rust-dubbo</artifactId>
-  <version>0.7.1</version>
-</dependency>
-```
+---
 
-This is a dependency-alignment patch. It does not expand the runtime feature surface.
+## Türkçe
+
+`com.reactor:java-rust-dubbo:0.7.1` paketini `rust-java-rest:4.3.0` ile eşitleyen bağımlılık hizalama güncellemesidir.
+
+- **Bağımlılık Hizalaması:** Özellik kapsamını genişletmeden Dubbo consumer paketini `rust-java-rest:4.3.0` ile hizalar.
+- **ABI Uyumu:** Üretilen stub'lar, keşif, bulkhead, Hessian ve REST 26, Dubbo 7, Redis 6 ABI'leri değişmedi.

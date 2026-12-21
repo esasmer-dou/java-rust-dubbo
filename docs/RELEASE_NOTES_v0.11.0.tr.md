@@ -1,22 +1,6 @@
-# 0.11.0: Dubbo Codec ve İstemci Sıcak Yol Optimizasyonları
+# java-rust-dubbo 0.11.0
 
-[English](RELEASE_NOTES_v0.11.0.md) | [Turkish](RELEASE_NOTES_v0.11.0.tr.md)
+Dubbo serileştirme ve istemci yönlendirme sıcak yollarındaki tahsisleri azaltarak RPS ve bellek verimini artırır.
 
-`com.reactor:java-rust-dubbo:0.11.0` (ve aynı sürümdeki `native-provider` modüllerini)
-REST/platform `4.11.0` ile kullanın. Dubbo JNI ABI `7` değişmedi.
-
-## Neler Değişti
-
-- **Dubbo codec ve istek çerçeveleme (`O-01`):** `NativeDubboCodec` ve `NativeRequestWriter`
-  sıcak yollarındaki geçici tampon ve nesne tahsisleri azaltıldı.
-- **İstemci çağrı yönlendirmesi (`O-02`):** `NativeDubboMethodInvoker` ve bekleyen çağrı
-  takibindeki istek başı maliyet düşürüldü.
-
-## Ölçümler
-
-EmaTech eşzamanlı eşli A/B kapısı ile doğrulandı (`faz1a-dubbo-c16`, OpenJ9 21 yerel JIT,
-0 hata):
-
-- **RPS:** **+%3,89**
-- **p99:** **-%0,2**
-- **Bellek:** steady RSS **-1,22 MiB**, ölçüm tepe RSS **-7,98 MiB**
+- **Codec ve Yönlendirme:** Codec serileştirme, istek yazımı ve bekleyen çağrı takibindeki geçici tampon tahsisleri azaltıldı.
+- **OpenJ9 ve Uyum:** +%3,89 RPS, -%0,2 p99, -1,22 MiB RSS ve -7,98 MiB tepe bellek doğrulandı; REST 4.11.0 (ABI 7).

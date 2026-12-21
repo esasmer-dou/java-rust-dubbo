@@ -1,36 +1,17 @@
 # java-rust-dubbo 0.3.1
 
-`0.3.1` removes repeated provider bootstrap code while keeping service export and resource ownership
-explicit.
+## English
 
-## What's New
+`java-rust-dubbo` 0.3.1 removes repetitive provider bootstrap boilerplate while keeping export and ownership explicit.
 
-- Added `DubboProviderApplication.run(...)` and `start(...)` terminal launchers.
-- Exposed layered `DubboApplicationProperties` through provider `ModuleContext`.
-- The simple launcher applies low-RSS provider defaults and reads registry enablement from properties.
-- Added a typed boolean default overload to `DubboApplicationProperties`.
-- Kept the builder API available for non-standard embedded lifecycle requirements.
+- **Streamlined Launchers:** Adds `DubboProviderApplication.run` and `start` with low-RSS defaults and registry toggles.
+- **Config & Compatibility:** Exposes `DubboApplicationProperties` via `ModuleContext`; keeps Dubbo ABI 5 and builder API.
 
-## Recommended Bootstrap
+---
 
-```java
-DubboProviderApplication.run(
-        "provider.properties",
-        "catalog-provider",
-        CatalogProviderModule.INSTANCE);
-```
+## Türkçe
 
-## Dependency
+`java-rust-dubbo` 0.3.1, servis kaydını ve kaynak sahipliğini açık tutarak tekrarlayan provider başlatma kodlarını kaldırır.
 
-```xml
-<dependency>
-  <groupId>com.reactor</groupId>
-  <artifactId>java-rust-dubbo</artifactId>
-  <version>0.3.1</version>
-</dependency>
-```
-
-## Compatibility
-
-- Existing consumer, provider, and builder APIs remain available.
-- Dubbo native ABI remains `5`; native response behavior is unchanged.
+- **Yalın Başlatıcılar:** Düşük RSS varsayılanları ve özellik tabanlı kayıt sunan `DubboProviderApplication.run` / `start` geldi.
+- **Yapılandırma ve Uyum:** `ModuleContext` üzerinden `DubboApplicationProperties` açıldı; Dubbo ABI 5 ve builder korundu.

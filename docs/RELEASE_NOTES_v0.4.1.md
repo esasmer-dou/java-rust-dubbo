@@ -1,56 +1,19 @@
 # java-rust-dubbo 0.4.1
 
-`0.4.1` makes provider capacity explicit and makes native connection reuse safe across provider
-restarts. Consumer and provider service contracts remain source-compatible.
+## English
 
-## What Changed
+`java-rust-dubbo` 0.4.1 makes provider capacity explicit and ensures safe native connection reuse across restarts.
 
-- Added a bounded provider executor configuration with explicit core threads, maximum threads,
-  queue capacity, keep-alive, and rejection policy.
-- Added `reactor.dubbo.native-idle-connection-ttl-ms`. Idle blocking connections expire before they
-  can be reused indefinitely.
-- Added a low-cost socket liveness check before an idle pooled connection is reused.
-- A stale connection is discarded before request bytes are written. A retry is allowed only when a
-  reused socket wrote zero request bytes; partial writes are never retried automatically.
-- Added metrics for idle expiry, validation, stale discard, and safe retry.
-- Advanced the native Dubbo contract to ABI `7`.
+- **Capacity & Resilience:** Adds bounded executor limits, `native-idle-connection-ttl-ms`, liveness checks, zero-byte retry.
+- **Efficiency Gains:** Write tests cut RAM 93.11->67.55 MiB (224->26 threads), RPS 202.15->353.39, p99 199.86->151.21.
+- **Release Compatibility:** Pairs with `rust-java-rest:3.4.1` (REST 24, Dubbo 7, Redis 6); requires ABI 7 binary.
 
-## Dependency
+---
 
-```xml
-<dependency>
-  <groupId>com.reactor</groupId>
-  <artifactId>java-rust-dubbo</artifactId>
-  <version>0.4.1</version>
-</dependency>
-```
+## Türkçe
 
-Use native mode with `rust-java-rest:3.4.1`. The aligned runtime reports REST ABI `24`, Dubbo ABI
-`7`, and Redis ABI `6`.
+`java-rust-dubbo` 0.4.1, provider kapasitesini sınırlar ve yeniden başlatmalarda güvenli native bağlantı kullanımı sağlar.
 
-## Starting Provider Budget
-
-```properties
-reactor.dubbo.provider.executor.core-threads=1
-reactor.dubbo.provider.executor.max-threads=8
-reactor.dubbo.provider.executor.queue-capacity=16
-reactor.dubbo.provider.executor.keep-alive-ms=30000
-reactor.dubbo.provider.io-threads=1
-```
-
-Keep service and method concurrency limits aligned with the real downstream capacity. For a Hikari
-pool of `2`, start a database-backed service near `2` concurrent calls instead of allowing hundreds
-of Dubbo/Netty threads to wait for two connections.
-
-## Measured Gate
-
-In the matched local c16 write gate, the bounded provider moved from `93.11 MiB` and `224` threads
-to `67.55 MiB` and `26` threads. Throughput increased from `202.15` to `353.39 RPS`, while p99 moved
-from `199.86 ms` to `151.21 ms`. This is workload-specific evidence, not a universal performance
-claim; the control also had a wider service concurrency gate.
-
-## Compatibility
-
-- Existing consumer/provider builders and launchers remain available.
-- Existing Dubbo interfaces and payload contracts remain unchanged.
-- Native users must upgrade the shared DLL/SO to the ABI `7` runtime.
+- **Kapasite ve Direnç:** Sınırlı executor, `native-idle-connection-ttl-ms`, soket canlılık kontrolü ve sıfır bayt retry geldi.
+- **Verimlilik Kazanımı:** Yazmada bellek 93,11->67,55 MiB (224->26 thread), RPS 202,15->353,39, p99 199,86->151,21 ms oldu.
+- **Sürüm Uyumu:** `rust-java-rest:3.4.1` (REST 24, Dubbo 7, Redis 6) ile eşleşir; native ABI 7 gerektirir.

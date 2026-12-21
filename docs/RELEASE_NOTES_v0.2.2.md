@@ -1,34 +1,17 @@
 # java-rust-dubbo 0.2.2
 
-`0.2.2` keeps the native Dubbo behavior unchanged and adds optional provider-side JDBC helpers for
-plain Java Dubbo providers.
+## English
 
-## What Changed For Users
+`java-rust-dubbo` 0.2.2 adds optional JDBC helpers for plain Java Dubbo providers without changing native behavior.
 
-- `com.reactor.rust.dubbo.provider.jdbc.JdbcRepository` is available for repeated JDBC
-  connection/query/lifecycle code.
-- `com.reactor.rust.dubbo.provider.jdbc.HikariDataSources` can create a Hikari pool from
-  `sample.db.*`-style properties.
-- Hikari is optional. Static/catalog-only providers do not need to load it.
-- Provider SQL and row mapping stay explicit in application code.
-- Existing consumer APIs and native response handle paths are unchanged.
+- **Provider JDBC Helpers:** Adds `JdbcRepository` and optional `HikariDataSources` (`sample.db.*`) with explicit SQL.
+- **ABI Compatibility:** Native ABI, consumer APIs, and response handles unchanged; 0.2.1 upgrades without consumer edits.
 
-## Provider Example
+---
 
-```java
-public final class CustomerRepository extends JdbcRepository {
-    private CustomerRepository(Properties properties) {
-        super(HikariDataSources.create(properties, "sample.db"), true);
-    }
+## Türkçe
 
-    public List<Customer> findCustomers() {
-        return query("Find customers", SQL, SqlBinder.none(), CustomerRepository::toCustomer);
-    }
-}
-```
+`java-rust-dubbo` 0.2.2, mevcut native Dubbo davranışını koruyarak yalın Java Dubbo provider'ları için JDBC yardımcıları ekler.
 
-## Compatibility Notes
-
-- Native ABI did not change.
-- `0.2.1` applications can upgrade without changing Dubbo consumer call paths.
-- Provider DB helpers are additive. They are not required for non-DB providers.
+- **JDBC Yardımcıları:** Açık SQL ve satır eşlemeli `JdbcRepository` ile isteğe bağlı `HikariDataSources` (`sample.db.*`) geldi.
+- **ABI Uyumu:** Native ABI, consumer API'leri ve yanıt handle yolları değişmedi; 0.2.1 doğrudan yükseltilebilir.
