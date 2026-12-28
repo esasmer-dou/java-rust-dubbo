@@ -76,7 +76,9 @@ final class ProviderConcurrencyGate {
             return Map.of();
         }
         Map<String, MethodGate> gates = new LinkedHashMap<>(methodLimits.size());
-        methodLimits.forEach((methodName, limit) -> gates.put(methodName, new MethodGate(limit)));
+        for (Map.Entry<String, Integer> entry : methodLimits.entrySet()) {
+            gates.put(entry.getKey(), new MethodGate(entry.getValue()));
+        }
         return Map.copyOf(gates);
     }
 

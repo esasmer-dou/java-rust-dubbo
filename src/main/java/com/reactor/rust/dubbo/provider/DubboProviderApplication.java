@@ -205,7 +205,9 @@ public final class DubboProviderApplication {
             started = true;
 
             ResourceStack resources = new ResourceStack();
-            managedResources.forEach(resources::add);
+            for (int i = 0; i < managedResources.size(); i++) {
+                resources.add(managedResources.get(i));
+            }
             try {
                 ModuleContext context = new ModuleContext(this, resources);
                 for (Module module : modules) {
@@ -226,7 +228,9 @@ public final class DubboProviderApplication {
                         config,
                         registration,
                         List.copyOf(services.values()), dispatcherDecorator);
-                exported.forEach(resources::add);
+                for (int i = 0; i < exported.size(); i++) {
+                    resources.add(exported.get(i));
+                }
                 support.logStartup(name, config, registryEnabled, exported);
 
                 return RunningProvider.start(shutdownThreadName, resources);
@@ -275,7 +279,20 @@ public final class DubboProviderApplication {
 
         private RunningProvider(String shutdownThreadName, ResourceStack resources) {
             this.resources = resources;
-            this.shutdownHook = new Thread(() -> shutdown(false), shutdownThreadName);
+            this.shutdownHook = new Thread(new ShutdownTask(this), shutdownThreadName);
+        }
+
+        private static final class ShutdownTask implements Runnable {
+            private final RunningProvider owner;
+
+            private ShutdownTask(RunningProvider owner) {
+                this.owner = owner;
+            }
+
+            @Override
+            public void run() {
+                owner.shutdown(false);
+            }
         }
 
         private static RunningProvider start(String shutdownThreadName, ResourceStack resources) {

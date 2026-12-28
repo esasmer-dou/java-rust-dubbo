@@ -290,7 +290,13 @@ public final class NativeDubboCodec {
             ReusableByteArrayOutputStream bytes = new ReusableByteArrayOutputStream(160);
             Hessian2Output out = new Hessian2Output(bytes);
             try {
-                out.writeObject(values);
+                out.writeMapBegin(null);
+                for (Map.Entry<String, Object> entry : values.entrySet()) {
+                    out.writeString(entry.getKey());
+                    Object val = entry.getValue();
+                    out.writeString(val == null ? null : val.toString());
+                }
+                out.writeMapEnd();
                 out.flush();
                 return bytes.toByteArray();
             } finally {

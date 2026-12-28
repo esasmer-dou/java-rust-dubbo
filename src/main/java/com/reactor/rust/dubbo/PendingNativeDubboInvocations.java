@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.BiConsumer;
 
-final class PendingNativeDubboInvocations {
+final class PendingNativeDubboInvocations implements BiConsumer<Void, Throwable> {
 
     // Power-of-two direct-mapped slot table eliminates Long boxing and CHM.Node allocation on the hot path.
     private static final int SLOT_CAPACITY = 2048;
@@ -25,7 +25,9 @@ final class PendingNativeDubboInvocations {
     private final AtomicLong guardTasks = new AtomicLong();
     private final java.util.HashSet<Integer> clients = new java.util.HashSet<>();
     private volatile boolean hasClients;
-    private final BiConsumer<Void, Throwable> guardAction = (ignored, error) -> {
+
+    @Override
+    public void accept(Void ignored, Throwable error) {
         try {
             expirePending(System.nanoTime());
         } finally {
@@ -35,7 +37,7 @@ final class PendingNativeDubboInvocations {
                 if (activeCount.get() > 0) startGuard();
             }
         }
-    };
+    }
 
     PendingCall begin(int clientId) {
         long callbackId = nextCallbackId();
@@ -93,7 +95,7 @@ final class PendingNativeDubboInvocations {
             guardTasks.incrementAndGet();
             var timer = new CompletableFuture<Void>();
             // Register before arming: a delayed caller must not run callbacks under the lifecycle lock.
-            timer.whenComplete(guardAction);
+            timer.whenComplete(this);
             timer.completeOnTimeout(null, 50, TimeUnit.MILLISECONDS);
         }
     }

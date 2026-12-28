@@ -55,7 +55,7 @@ public final class NativeProviderProcessor extends AbstractProcessor {
         if (!pkg.isEmpty()) line(out, "package " + pkg + ";");
         line(out, "import com.reactor.rust.dubbo.provider.*;");
         line(out, "import com.reactor.rust.dubbo.runtime.*;");
-        line(out, "public final class " + simple + " implements NativeServiceContract<" + type + "> {");
+        line(out, "public final class " + simple + " implements NativeServiceContract<" + type + ">, ProviderMethodDispatcher<" + type + "> {");
         line(out, " public static final " + simple + " CONTRACT = new " + simple + "();");
         line(out, " private " + simple + "() {}");
         line(out, " public static NativeProviderBinding<" + type + "> bind(" + type + " target, PlainDubboProvider.ServiceExecutionConfig limits) { return new NativeProviderBinding<>(CONTRACT,target,limits); }");
@@ -70,14 +70,15 @@ public final class NativeProviderProcessor extends AbstractProcessor {
             line(out, " new NativeServiceContract.Method(" + (i+1) + "," + quote(method.getSimpleName().toString()) + "," + quote(descriptor) + ",new Class<?>[]{" + classes + "})" + (i == methods.size()-1 ? ");" : ","));
         }
         line(out, " public java.util.List<NativeServiceContract.Method> methods() { return METHODS; }");
-        line(out, " public ProviderMethodDispatcher<" + type + "> dispatcher() { return (target,name,types,args) -> { switch(name) {");
+        line(out, " public ProviderMethodDispatcher<" + type + "> dispatcher() { return this; }");
+        line(out, " @Override public Object invoke(" + type + " target,String name,Class<?>[] types,Object[] args) { switch(name) {");
         for (var method : methods) {
             String args = arguments(method);
             line(out, " case " + quote(method.getSimpleName().toString()) + " -> { if(args.length!=" + method.getParameters().size() + ") throw new IllegalArgumentException(\"Wrong arity\");");
             if (method.getReturnType().getKind() == TypeKind.VOID) line(out, " target." + method.getSimpleName() + "(" + args + "); return null; }");
             else line(out, " return target." + method.getSimpleName() + "(" + args + "); }");
         }
-        line(out, " default -> throw new IllegalArgumentException(\"Unknown generated method\"); } }; }");
+        line(out, " default -> throw new IllegalArgumentException(\"Unknown generated method\"); } }");
         line(out, " public Object[] readArguments(int id,Hessian2Input in) { return switch(id) {");
         for (int i=0;i<methods.size();i++) line(out, " case " + (i+1) + " -> new Object[]{" + String.join(",", methods.get(i).getParameters().stream().map(p -> codec.read(p.asType())).toList()) + "};");
         line(out, " default -> throw new DubboCodecException(\"Unknown method id\"); }; }");

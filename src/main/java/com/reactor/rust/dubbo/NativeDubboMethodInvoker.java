@@ -291,8 +291,21 @@ public final class NativeDubboMethodInvoker<R> {
         }
         return response
                 .thenApplyAsync(
-                        responseBody -> LegacyCodecSupport.decodeResponse(responseBody, plan),
+                        new LegacyResponseDecoder<R>(plan),
                         legacyDecodeExecutor());
+    }
+
+    private static final class LegacyResponseDecoder<R> implements java.util.function.Function<byte[], R> {
+        private final Object plan;
+
+        private LegacyResponseDecoder(Object plan) {
+            this.plan = plan;
+        }
+
+        @Override
+        public R apply(byte[] responseBody) {
+            return LegacyCodecSupport.decodeResponse(responseBody, plan);
+        }
     }
 
     /** Generated closed schema only. No Java response graph is materialized on this explicit HTTP path. */
@@ -311,13 +324,96 @@ public final class NativeDubboMethodInvoker<R> {
             }
         }
         if (!compiled.text().equals(schema)) throw new IllegalArgumentException("Native JSON schema cannot change for a method plan");
-        Object plan = legacyPlan();
         if (actual.length == 0) {
-            byte[] bytes = requestBody(plan, actual);
+            byte[] bytes = zeroArgNativeRequestBody();
             return NativeDubboBridge.invokeSchemaAsync(clientId, bytes, bytes.length, timeoutMs, compiled.id());
         }
+        Object plan = legacyPlan();
         try (var request = LegacyCodecSupport.borrowRequest(plan, actual, timeoutMs)) {
             return NativeDubboBridge.invokeSchemaAsync(clientId, request.bytes(), request.length(), timeoutMs, compiled.id());
+        }
+    }
+
+    private volatile byte[] cachedZeroArgNativeBody;
+
+    /** Pure-Java Hessian2 0-arg Dubbo 2.0.2 request encoder avoiding hessian-lite SerializerFactory on native-static. */
+    private byte[] zeroArgNativeRequestBody() {
+        byte[] body = cachedZeroArgNativeBody;
+        if (body != null) return body;
+        synchronized (this) {
+            body = cachedZeroArgNativeBody;
+            if (body != null) return body;
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(192);
+            writeHessianString(out, "2.0.2");
+            writeHessianString(out, serviceName);
+            writeHessianString(out, version);
+            writeHessianString(out, methodName);
+            writeHessianString(out, parameterTypesDesc);
+            out.write('H');
+            writeHessianMapEntry(out, "interface", serviceName);
+            writeHessianMapEntry(out, "path", serviceName);
+            writeHessianMapEntry(out, "side", "consumer");
+            writeHessianMapEntry(out, "timeout", Integer.toString(timeoutMs));
+            writeHessianMapEntry(out, "dubbo", "2.0.2");
+            if (group != null) writeHessianMapEntry(out, "group", group);
+            if (version != null) writeHessianMapEntry(out, "version", version);
+            out.write('Z');
+            body = out.toByteArray();
+            cachedZeroArgNativeBody = body;
+            return body;
+        }
+    }
+
+    private static void writeHessianMapEntry(java.io.ByteArrayOutputStream out, String key, String value) {
+        writeHessianString(out, key);
+        writeHessianString(out, value);
+    }
+
+    private static void writeHessianString(java.io.ByteArrayOutputStream out, String value) {
+        if (value == null) {
+            out.write('N');
+            return;
+        }
+        int len = value.length();
+        int offset = 0;
+        while (len > 0x8000) {
+            int chunk = 0x8000;
+            char tail = value.charAt(offset + chunk - 1);
+            if (Character.isHighSurrogate(tail)) chunk--;
+            out.write('R');
+            out.write((chunk >> 8) & 0xFF);
+            out.write(chunk & 0xFF);
+            writeHessianUtf8Chars(out, value, offset, chunk);
+            offset += chunk;
+            len -= chunk;
+        }
+        if (len <= 31) {
+            out.write(len);
+        } else if (len < 1024) {
+            out.write(0x30 + (len >> 8));
+            out.write(len & 0xFF);
+        } else {
+            out.write('S');
+            out.write((len >> 8) & 0xFF);
+            out.write(len & 0xFF);
+        }
+        writeHessianUtf8Chars(out, value, offset, len);
+    }
+
+    private static void writeHessianUtf8Chars(java.io.ByteArrayOutputStream out, String value, int offset, int len) {
+        int end = offset + len;
+        for (int i = offset; i < end; i++) {
+            char ch = value.charAt(i);
+            if (ch < 0x80) {
+                out.write(ch);
+            } else if (ch < 0x800) {
+                out.write(0xC0 | (ch >> 6));
+                out.write(0x80 | (ch & 0x3F));
+            } else {
+                out.write(0xE0 | (ch >> 12));
+                out.write(0x80 | ((ch >> 6) & 0x3F));
+                out.write(0x80 | (ch & 0x3F));
+            }
         }
     }
 

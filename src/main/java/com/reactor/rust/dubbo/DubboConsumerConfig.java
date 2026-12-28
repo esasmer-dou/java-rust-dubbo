@@ -347,10 +347,16 @@ public final class DubboConsumerConfig {
         if (isBlank(providers)) {
             return "";
         }
-        String[] tokens = providers.split("[,;\\n]");
         StringBuilder normalized = new StringBuilder(providers.length());
-        for (String token : tokens) {
-            String value = token.trim();
+        int start = 0;
+        int len = providers.length();
+        for (int i = 0; i <= len; i++) {
+            if (i != len) {
+                char ch = providers.charAt(i);
+                if (ch != ',' && ch != ';' && ch != '\n') continue;
+            }
+            String value = providers.substring(start, i).trim();
+            start = i + 1;
             if (value.isEmpty()) {
                 continue;
             }

@@ -13,7 +13,6 @@ import org.apache.dubbo.rpc.model.ServiceMetadata;
 import org.apache.dubbo.rpc.protocol.PermittedSerializationKeeper;
 import org.apache.dubbo.rpc.proxy.AbstractProxyInvoker;
 
-import java.lang.management.ManagementFactory;
 import java.lang.reflect.Method;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -196,9 +195,7 @@ public final class PlainDubboProvider<T> implements AutoCloseable {
     }
 
     private static String currentPid() {
-        String name = ManagementFactory.getRuntimeMXBean().getName();
-        int at = name.indexOf('@');
-        return at > 0 ? name.substring(0, at) : name;
+        return Long.toString(ProcessHandle.current().pid());
     }
 
     private static String methodLimitMetadata(Map<String, Integer> methodLimits) {

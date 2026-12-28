@@ -24,7 +24,9 @@ import java.util.concurrent.atomic.AtomicLong;
 
 public final class ZookeeperRegistryClient implements AutoCloseable {
 
-    private static final System.Logger LOG = System.getLogger(ZookeeperRegistryClient.class.getName());
+    private static final class LogHolder {
+        private static final System.Logger LOG = System.getLogger(ZookeeperRegistryClient.class.getName());
+    }
 
     private final DubboConsumerConfig config;
     private final ScheduledExecutorService scheduler;
@@ -204,7 +206,7 @@ public final class ZookeeperRegistryClient implements AutoCloseable {
                     openNewSession();
                 } catch (RuntimeException e) {
                     lastFailure = e.getMessage() == null ? e.getClass().getName() : e.getMessage();
-                    LOG.log(System.Logger.Level.WARNING, "Zookeeper reconnect failed: {0}", lastFailure);
+                    LogHolder.LOG.log(System.Logger.Level.WARNING, "Zookeeper reconnect failed: {0}", lastFailure);
                     scheduleReconnect(nextReconnectDelayMs());
                 }
             }, delayMs, TimeUnit.MILLISECONDS);
@@ -259,7 +261,7 @@ public final class ZookeeperRegistryClient implements AutoCloseable {
                 listener.run();
             } catch (RuntimeException e) {
                 lastFailure = e.getMessage() == null ? e.getClass().getName() : e.getMessage();
-                LOG.log(System.Logger.Level.WARNING, "Dubbo provider refresh failed: {0}", lastFailure);
+                LogHolder.LOG.log(System.Logger.Level.WARNING, "Dubbo provider refresh failed: {0}", lastFailure);
             }
         }
     }

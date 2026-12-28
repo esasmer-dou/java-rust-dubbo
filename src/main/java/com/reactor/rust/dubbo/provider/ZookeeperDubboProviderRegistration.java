@@ -29,7 +29,9 @@ import java.util.concurrent.atomic.AtomicLong;
 
 public final class ZookeeperDubboProviderRegistration implements DubboProviderRegistration {
 
-    private static final System.Logger LOG = System.getLogger(ZookeeperDubboProviderRegistration.class.getName());
+    private static final class LogHolder {
+        private static final System.Logger LOG = System.getLogger(ZookeeperDubboProviderRegistration.class.getName());
+    }
 
     private final RegistryConfig config;
     private final ScheduledThreadPoolExecutor scheduler;
@@ -336,7 +338,7 @@ public final class ZookeeperDubboProviderRegistration implements DubboProviderRe
 
     private void recordFailure(String operation, Exception failure) {
         lastFailure = failure.getMessage() == null ? failure.getClass().getName() : failure.getMessage();
-        LOG.log(System.Logger.Level.WARNING, operation + ": {0}", lastFailure);
+        LogHolder.LOG.log(System.Logger.Level.WARNING, operation + ": {0}", lastFailure);
     }
 
     private synchronized void ensureOpen() {

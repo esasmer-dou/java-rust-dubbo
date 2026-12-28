@@ -27,9 +27,21 @@ public final class DubboReadRetry {
         if (!enabled) {
             return first;
         }
-        return first.exceptionallyCompose(error -> isConnectionAbort(error)
-                ? invokeAgain(call)
-                : CompletableFuture.failedFuture(error));
+        return first.exceptionallyCompose(new RetryOnAbort<>(call));
+    }
+
+    private static final class RetryOnAbort<T>
+            implements java.util.function.Function<Throwable, java.util.concurrent.CompletionStage<T>> {
+        private final Supplier<CompletableFuture<T>> call;
+
+        private RetryOnAbort(Supplier<CompletableFuture<T>> call) {
+            this.call = call;
+        }
+
+        @Override
+        public java.util.concurrent.CompletionStage<T> apply(Throwable error) {
+            return isConnectionAbort(error) ? invokeAgain(call) : CompletableFuture.failedFuture(error);
+        }
     }
 
     public static boolean isConnectionAbort(Throwable error) {

@@ -14,8 +14,11 @@ import java.util.Properties;
  */
 public final class DubboApplicationProperties {
 
-    private static final System.Logger LOG = System.getLogger(DubboApplicationProperties.class.getName());
     private final Properties values;
+
+    private static final class LogHolder {
+        private static final System.Logger LOG = System.getLogger(DubboApplicationProperties.class.getName());
+    }
 
     private DubboApplicationProperties(Properties values) {
         this.values = copy(values);
@@ -117,7 +120,15 @@ public final class DubboApplicationProperties {
         if (configured == null || configured.isBlank()) {
             return;
         }
-        for (String rawPath : configured.split("[,;]")) {
+        int start = 0;
+        int len = configured.length();
+        for (int i = 0; i <= len; i++) {
+            if (i != len) {
+                char ch = configured.charAt(i);
+                if (ch != ',' && ch != ';') continue;
+            }
+            String rawPath = configured.substring(start, i);
+            start = i + 1;
             if (rawPath.isBlank()) {
                 continue;
             }
@@ -130,7 +141,7 @@ public final class DubboApplicationProperties {
             } catch (IOException e) {
                 throw new IllegalStateException("Failed to load reactor.config.file: " + path, e);
             }
-            LOG.log(System.Logger.Level.INFO, "Properties overlay loaded from {0}", path);
+            LogHolder.LOG.log(System.Logger.Level.INFO, "Properties overlay loaded from {0}", path);
         }
     }
 

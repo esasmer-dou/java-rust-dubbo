@@ -56,7 +56,23 @@ public final class DubboResponses {
         Objects.requireNonNull(adapter, "adapter");
         var target = new CompletableFuture<ResponseEntity<RawResponse>>();
         // Do not cancel the source: its bounded RPC deadline must still deliver a releasable result.
-        source.whenComplete((value, error) -> {
+        source.whenComplete(new ReplyAsyncObserver<>(target, adapter));
+        return target;
+    }
+
+    private static final class ReplyAsyncObserver<T> implements java.util.function.BiConsumer<T, Throwable> {
+        private final CompletableFuture<ResponseEntity<RawResponse>> target;
+        private final Function<? super T, ResponseEntity<RawResponse>> adapter;
+
+        private ReplyAsyncObserver(
+                CompletableFuture<ResponseEntity<RawResponse>> target,
+                Function<? super T, ResponseEntity<RawResponse>> adapter) {
+            this.target = target;
+            this.adapter = adapter;
+        }
+
+        @Override
+        public void accept(T value, Throwable error) {
             if (error != null) {
                 target.completeExceptionally(error);
                 return;
@@ -76,8 +92,7 @@ public final class DubboResponses {
             if (!target.complete(response) && response != null && response.getBody() != null) {
                 response.getBody().close();
             }
-        });
-        return target;
+        }
     }
 
     private static void discard(Object value) {

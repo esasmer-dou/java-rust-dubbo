@@ -53,21 +53,29 @@ public final class DubboProviderSupport {
         if (!registryEnabled) {
             return DubboProviderRegistration.disabled();
         }
-        PlainDubboProvider.ProviderConfig provider = providerConfig(true);
-        ZookeeperDubboProviderRegistration.RegistryConfig registry =
-                new ZookeeperDubboProviderRegistration.RegistryConfig(
-                        provider.registryAddress(),
-                        provider.registryRoot(),
-                        provider.applicationName(),
-                        getIntOrDefault("reactor.dubbo.registry-timeout-ms", 5_000),
-                        getIntOrDefault("reactor.dubbo.registry-session-timeout-ms", 30_000),
-                        getIntOrDefault("reactor.dubbo.registry-reconnect-initial-delay-ms", 250),
-                        getIntOrDefault("reactor.dubbo.registry-reconnect-max-delay-ms", 10_000),
-                        getOrDefault("reactor.dubbo.registry-auth-scheme", ""),
-                        getOrDefault("reactor.dubbo.registry-auth-data", ""),
-                        ZookeeperDubboProviderRegistration.AclMode.parse(
-                                getOrDefault("reactor.dubbo.registry-acl", "auto")));
-        return ZookeeperDubboProviderRegistration.open(registry);
+        return ZookeeperRegistrationHelper.open(this, providerConfig(true));
+    }
+
+    /** Isolates ZooKeeper registration types from static-provider bytecode verification. */
+    private static final class ZookeeperRegistrationHelper {
+        private static DubboProviderRegistration open(
+                DubboProviderSupport support,
+                PlainDubboProvider.ProviderConfig provider) throws Exception {
+            ZookeeperDubboProviderRegistration.RegistryConfig registry =
+                    new ZookeeperDubboProviderRegistration.RegistryConfig(
+                            provider.registryAddress(),
+                            provider.registryRoot(),
+                            provider.applicationName(),
+                            support.getIntOrDefault("reactor.dubbo.registry-timeout-ms", 5_000),
+                            support.getIntOrDefault("reactor.dubbo.registry-session-timeout-ms", 30_000),
+                            support.getIntOrDefault("reactor.dubbo.registry-reconnect-initial-delay-ms", 250),
+                            support.getIntOrDefault("reactor.dubbo.registry-reconnect-max-delay-ms", 10_000),
+                            support.getOrDefault("reactor.dubbo.registry-auth-scheme", ""),
+                            support.getOrDefault("reactor.dubbo.registry-auth-data", ""),
+                            ZookeeperDubboProviderRegistration.AclMode.parse(
+                                    support.getOrDefault("reactor.dubbo.registry-acl", "auto")));
+            return ZookeeperDubboProviderRegistration.open(registry);
+        }
     }
 
     public <T> ServicePlan<T> service(Class<T> serviceType, T implementation) {

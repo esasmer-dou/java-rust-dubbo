@@ -152,7 +152,12 @@ public final class DubboConsumerClient implements AutoCloseable {
     private synchronized <T> DirectDubboReference<T> reference(DubboReferenceSpec<T> spec) {
         ensureOpen();
         ReferenceKey key = ReferenceKey.from(spec, config);
-        return (DirectDubboReference<T>) references.computeIfAbsent(key, ignored -> createReference(spec));
+        DirectDubboReference<?> existing = references.get(key);
+        if (existing == null) {
+            existing = createReference(spec);
+            references.put(key, existing);
+        }
+        return (DirectDubboReference<T>) existing;
     }
 
     private void ensureOpen() {
@@ -165,19 +170,46 @@ public final class DubboConsumerClient implements AutoCloseable {
         return RegistryExecutors.create(config, "reactor-dubbo-zk-refresh");
     }
 
-    private record ReferenceKey(
-            String interfaceName,
-            String group,
-            String version,
-            String protocol,
-            String serialization,
-            String cluster,
-            String loadbalance,
-            Integer timeoutMs,
-            Integer retries,
-            Boolean check,
-            Boolean lazy,
-            Integer connections) {
+    private static final class ReferenceKey {
+        private final String interfaceName;
+        private final String group;
+        private final String version;
+        private final String protocol;
+        private final String serialization;
+        private final String cluster;
+        private final String loadbalance;
+        private final Integer timeoutMs;
+        private final Integer retries;
+        private final Boolean check;
+        private final Boolean lazy;
+        private final Integer connections;
+
+        private ReferenceKey(
+                String interfaceName,
+                String group,
+                String version,
+                String protocol,
+                String serialization,
+                String cluster,
+                String loadbalance,
+                Integer timeoutMs,
+                Integer retries,
+                Boolean check,
+                Boolean lazy,
+                Integer connections) {
+            this.interfaceName = interfaceName;
+            this.group = group;
+            this.version = version;
+            this.protocol = protocol;
+            this.serialization = serialization;
+            this.cluster = cluster;
+            this.loadbalance = loadbalance;
+            this.timeoutMs = timeoutMs;
+            this.retries = retries;
+            this.check = check;
+            this.lazy = lazy;
+            this.connections = connections;
+        }
 
         static ReferenceKey from(DubboReferenceSpec<?> spec, DubboConsumerConfig config) {
             return new ReferenceKey(
@@ -193,6 +225,40 @@ public final class DubboConsumerClient implements AutoCloseable {
                     valueOrDefault(spec.check(), config.check()),
                     valueOrDefault(spec.lazy(), config.lazy()),
                     valueOrDefault(spec.connections(), config.connections()));
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof ReferenceKey k)) return false;
+            return Objects.equals(interfaceName, k.interfaceName)
+                    && Objects.equals(group, k.group)
+                    && Objects.equals(version, k.version)
+                    && Objects.equals(protocol, k.protocol)
+                    && Objects.equals(serialization, k.serialization)
+                    && Objects.equals(cluster, k.cluster)
+                    && Objects.equals(loadbalance, k.loadbalance)
+                    && Objects.equals(timeoutMs, k.timeoutMs)
+                    && Objects.equals(retries, k.retries)
+                    && Objects.equals(check, k.check)
+                    && Objects.equals(lazy, k.lazy)
+                    && Objects.equals(connections, k.connections);
+        }
+
+        @Override
+        public int hashCode() {
+            int h = Objects.hashCode(interfaceName);
+            h = 31 * h + Objects.hashCode(group);
+            h = 31 * h + Objects.hashCode(version);
+            h = 31 * h + Objects.hashCode(protocol);
+            h = 31 * h + Objects.hashCode(serialization);
+            h = 31 * h + Objects.hashCode(cluster);
+            h = 31 * h + Objects.hashCode(loadbalance);
+            h = 31 * h + Objects.hashCode(timeoutMs);
+            h = 31 * h + Objects.hashCode(retries);
+            h = 31 * h + Objects.hashCode(check);
+            h = 31 * h + Objects.hashCode(lazy);
+            return 31 * h + Objects.hashCode(connections);
         }
     }
 

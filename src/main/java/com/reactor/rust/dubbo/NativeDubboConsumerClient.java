@@ -2,7 +2,6 @@ package com.reactor.rust.dubbo;
 
 import com.reactor.rust.dubbo.internal.nativeclient.NativeDubboReferenceHandle;
 import com.reactor.rust.dubbo.internal.nativeclient.StaticNativeDubboReference;
-import com.reactor.rust.dubbo.internal.nativeclient.LegacyDecodeExecutor;
 import com.reactor.rust.dubbo.internal.runtime.DubboRuntimeTuning;
 import com.reactor.rust.dubbo.internal.util.RegistryExecutors;
 
@@ -13,13 +12,14 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.function.Supplier;
 
 public final class NativeDubboConsumerClient implements AutoCloseable {
 
     private final DubboConsumerConfig config;
     private final AutoCloseable zookeeper;
     private final ScheduledThreadPoolExecutor refreshExecutor;
-    private final LegacyDecodeExecutor legacyDecodeExecutor;
+    private final LazyLegacyDecodeExecutor legacyDecodeExecutor;
     private final ConcurrentHashMap<ReferenceKey, NativeDubboReferenceHandle<?>> references = new ConcurrentHashMap<>();
     private volatile boolean nativeAsyncConfigured;
     private volatile boolean closed;
@@ -27,7 +27,7 @@ public final class NativeDubboConsumerClient implements AutoCloseable {
     private NativeDubboConsumerClient(DubboConsumerConfig config) {
         this.config = Objects.requireNonNull(config, "config");
         DubboRuntimeTuning.apply(this.config);
-        this.legacyDecodeExecutor = LegacyDecodeExecutor.forConfig(this.config);
+        this.legacyDecodeExecutor = new LazyLegacyDecodeExecutor(this.config);
         if (config.staticProvidersEnabled()) {
             this.refreshExecutor = null;
             this.zookeeper = null;
@@ -70,7 +70,7 @@ public final class NativeDubboConsumerClient implements AutoCloseable {
         Objects.requireNonNull(returnType, "returnType");
         ensureOpen();
         if (lazy(spec)) {
-            return NativeDubboMethodInvoker.lazy(() -> reference(spec).methodInvoker(methodName, returnType, parameterTypes));
+            return NativeDubboMethodInvoker.lazy(new LazyMethodInvokerSupplier<>(this, spec, methodName, returnType, parameterTypes));
         }
         return reference(spec).methodInvoker(methodName, returnType, parameterTypes);
     }
@@ -153,7 +153,12 @@ public final class NativeDubboConsumerClient implements AutoCloseable {
     private synchronized <T> NativeDubboReferenceHandle<T> reference(DubboReferenceSpec<T> spec) {
         ensureOpen();
         ReferenceKey key = ReferenceKey.from(spec, config);
-        return (NativeDubboReferenceHandle<T>) references.computeIfAbsent(key, ignored -> createReference(spec));
+        NativeDubboReferenceHandle<?> existing = references.get(key);
+        if (existing == null) {
+            existing = createReference(spec);
+            references.put(key, existing);
+        }
+        return (NativeDubboReferenceHandle<T>) existing;
     }
 
     private void ensureOpen() {
@@ -187,15 +192,108 @@ public final class NativeDubboConsumerClient implements AutoCloseable {
         return RegistryExecutors.create(config, "reactor-native-dubbo-zk-refresh");
     }
 
-    private record ReferenceKey(
-            String interfaceName,
-            String group,
-            String version,
-            String protocol,
-            String serialization,
-            Integer timeoutMs,
-            Boolean check,
-            Integer connections) {
+    private static final class LazyMethodInvokerSupplier<T, R> implements Supplier<NativeDubboMethodInvoker<R>> {
+        private final NativeDubboConsumerClient owner;
+        private final DubboReferenceSpec<T> spec;
+        private final String methodName;
+        private final Class<R> returnType;
+        private final Class<?>[] parameterTypes;
+
+        private LazyMethodInvokerSupplier(
+                NativeDubboConsumerClient owner,
+                DubboReferenceSpec<T> spec,
+                String methodName,
+                Class<R> returnType,
+                Class<?>[] parameterTypes) {
+            this.owner = owner;
+            this.spec = spec;
+            this.methodName = methodName;
+            this.returnType = returnType;
+            this.parameterTypes = parameterTypes;
+        }
+
+        @Override
+        public NativeDubboMethodInvoker<R> get() {
+            return owner.reference(spec).methodInvoker(methodName, returnType, parameterTypes);
+        }
+    }
+
+    /** Defers loading LegacyDecodeExecutor and ThreadPoolExecutor unless the legacy Hessian async path executes. */
+    private static final class LazyLegacyDecodeExecutor implements Executor, AutoCloseable {
+        private final DubboConsumerConfig config;
+        private volatile Executor delegate;
+        private volatile boolean closed;
+
+        private LazyLegacyDecodeExecutor(DubboConsumerConfig config) {
+            this.config = config;
+        }
+
+        @Override
+        public void execute(Runnable command) {
+            Executor current = delegate;
+            if (current == null) {
+                synchronized (this) {
+                    current = delegate;
+                    if (current == null) {
+                        if (closed) {
+                            throw new DubboConsumerException("NativeDubboConsumerClient is closed");
+                        }
+                        current = LegacyDecodeSupport.create(config);
+                        delegate = current;
+                    }
+                }
+            }
+            current.execute(command);
+        }
+
+        @Override
+        public synchronized void close() {
+            closed = true;
+            Executor current = delegate;
+            if (current instanceof AutoCloseable closeable) {
+                try {
+                    closeable.close();
+                } catch (Exception ignored) {
+                    // Best-effort pool shutdown.
+                }
+            }
+        }
+    }
+
+    private static final class LegacyDecodeSupport {
+        private static Executor create(DubboConsumerConfig config) {
+            return com.reactor.rust.dubbo.internal.nativeclient.LegacyDecodeExecutor.forConfig(config);
+        }
+    }
+
+    private static final class ReferenceKey {
+        private final String interfaceName;
+        private final String group;
+        private final String version;
+        private final String protocol;
+        private final String serialization;
+        private final Integer timeoutMs;
+        private final Boolean check;
+        private final Integer connections;
+
+        private ReferenceKey(
+                String interfaceName,
+                String group,
+                String version,
+                String protocol,
+                String serialization,
+                Integer timeoutMs,
+                Boolean check,
+                Integer connections) {
+            this.interfaceName = interfaceName;
+            this.group = group;
+            this.version = version;
+            this.protocol = protocol;
+            this.serialization = serialization;
+            this.timeoutMs = timeoutMs;
+            this.check = check;
+            this.connections = connections;
+        }
 
         static ReferenceKey from(DubboReferenceSpec<?> spec, DubboConsumerConfig config) {
             return new ReferenceKey(
@@ -207,6 +305,32 @@ public final class NativeDubboConsumerClient implements AutoCloseable {
                     valueOrDefault(spec.timeoutMs(), config.timeoutMs()),
                     valueOrDefault(spec.check(), config.check()),
                     valueOrDefault(spec.connections(), config.connections()));
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof ReferenceKey k)) return false;
+            return Objects.equals(interfaceName, k.interfaceName)
+                    && Objects.equals(group, k.group)
+                    && Objects.equals(version, k.version)
+                    && Objects.equals(protocol, k.protocol)
+                    && Objects.equals(serialization, k.serialization)
+                    && Objects.equals(timeoutMs, k.timeoutMs)
+                    && Objects.equals(check, k.check)
+                    && Objects.equals(connections, k.connections);
+        }
+
+        @Override
+        public int hashCode() {
+            int h = Objects.hashCode(interfaceName);
+            h = 31 * h + Objects.hashCode(group);
+            h = 31 * h + Objects.hashCode(version);
+            h = 31 * h + Objects.hashCode(protocol);
+            h = 31 * h + Objects.hashCode(serialization);
+            h = 31 * h + Objects.hashCode(timeoutMs);
+            h = 31 * h + Objects.hashCode(check);
+            return 31 * h + Objects.hashCode(connections);
         }
     }
 

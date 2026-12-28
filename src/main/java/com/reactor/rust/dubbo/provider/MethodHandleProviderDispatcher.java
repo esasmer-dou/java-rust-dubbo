@@ -33,13 +33,29 @@ final class MethodHandleProviderDispatcher<T> implements ProviderMethodDispatche
                 continue;
             }
             MethodPlan plan = MethodPlan.create(method, service);
-            List<MethodPlan> plans = grouped.computeIfAbsent(method.getName(), ignored -> new ArrayList<>());
-            if (plans.stream().noneMatch(existing -> existing.hasParameters(method.getParameterTypes()))) {
+            String name = method.getName();
+            List<MethodPlan> plans = grouped.get(name);
+            if (plans == null) {
+                plans = new ArrayList<>(2);
+                grouped.put(name, plans);
+            }
+            Class<?>[] paramTypes = method.getParameterTypes();
+            boolean duplicate = false;
+            for (int i = 0; i < plans.size(); i++) {
+                if (plans.get(i).hasParameters(paramTypes)) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (!duplicate) {
                 plans.add(plan);
             }
         }
         Map<String, MethodPlan[]> compiled = new LinkedHashMap<>(grouped.size());
-        grouped.forEach((name, plans) -> compiled.put(name, plans.toArray(MethodPlan[]::new)));
+        for (Map.Entry<String, List<MethodPlan>> entry : grouped.entrySet()) {
+            List<MethodPlan> plans = entry.getValue();
+            compiled.put(entry.getKey(), plans.toArray(new MethodPlan[plans.size()]));
+        }
         return new MethodHandleProviderDispatcher<>(serviceType.getName(), Map.copyOf(compiled));
     }
 

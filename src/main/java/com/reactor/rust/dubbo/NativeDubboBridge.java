@@ -359,8 +359,13 @@ public final class NativeDubboBridge {
         }
     }
 
-    private record AsyncConfig(int workers, int queueCapacity, String transport, int threadStackBytes) {
-        private AsyncConfig {
+    private static final class AsyncConfig {
+        private final int workers;
+        private final int queueCapacity;
+        private final String transport;
+        private final int threadStackBytes;
+
+        private AsyncConfig(int workers, int queueCapacity, String transport, int threadStackBytes) {
             if (workers < 1 || workers > 256) {
                 throw new IllegalArgumentException("workers must be between 1 and 256");
             }
@@ -373,6 +378,33 @@ public final class NativeDubboBridge {
             if (threadStackBytes < 128 * 1024 || threadStackBytes > 8 * 1024 * 1024) {
                 throw new IllegalArgumentException("threadStackBytes must be between 131072 and 8388608");
             }
+            this.workers = workers;
+            this.queueCapacity = queueCapacity;
+            this.transport = transport;
+            this.threadStackBytes = threadStackBytes;
+        }
+
+        int workers() { return workers; }
+        int queueCapacity() { return queueCapacity; }
+        String transport() { return transport; }
+        int threadStackBytes() { return threadStackBytes; }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof AsyncConfig other)) return false;
+            return workers == other.workers
+                    && queueCapacity == other.queueCapacity
+                    && threadStackBytes == other.threadStackBytes
+                    && transport.equals(other.transport);
+        }
+
+        @Override
+        public int hashCode() {
+            int h = workers;
+            h = 31 * h + queueCapacity;
+            h = 31 * h + transport.hashCode();
+            return 31 * h + threadStackBytes;
         }
     }
 
